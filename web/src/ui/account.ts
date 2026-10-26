@@ -15,7 +15,7 @@ export function openAccountMenu(host: Host, anchor: HTMLElement): void {
   const items: MenuItem[] = [
     { label: 'Change password', icon: 'key', run: () => host.changePassword() },
   ];
-  if (me.role === 'admin') items.push({ label: 'Admin · users', icon: 'shield', run: () => host.openAdmin() });
+  if (me.role === 'admin') items.push({ label: 'Admin', icon: 'shield', run: () => host.openAdmin() });
   const dark = currentTheme() === 'dark';
   items.push(
     { label: dark ? 'Light theme' : 'Dark theme', icon: dark ? 'sun' : 'moon', run: () => toggleTheme() },

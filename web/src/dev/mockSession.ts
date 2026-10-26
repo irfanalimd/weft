@@ -18,6 +18,10 @@ export interface MockOptions {
   peers: number;
   empty: boolean;
   flaky: boolean;
+  /** Start from this text (a mock private note) instead of the sample or nothing. */
+  initial?: string;
+  /** Called with the full text after every change (the mock API keeps note text). */
+  onText?: (text: string) => void;
 }
 
 export function mockOptionsFromUrl(search: string): MockOptions {
@@ -163,8 +167,8 @@ export class MockSession implements DocSession {
     readonly docId: string,
     private opts: MockOptions,
   ) {
-    const initial = opts.empty ? '' : SAMPLE;
-    this.snapshots = opts.empty ? [''] : seedHistory(initial);
+    const initial = opts.initial ?? (opts.empty ? '' : SAMPLE);
+    this.snapshots = opts.initial !== undefined ? [opts.initial] : opts.empty ? [''] : seedHistory(initial);
     this.user = loadMockUser();
     const others = CAST.filter((c) => c.name !== this.user.name);
     this.peers = others.slice(0, opts.peers).map((u, i) => ({
@@ -379,6 +383,7 @@ export class MockSession implements DocSession {
         p.anchor = u.changes.mapPos(p.anchor, -1);
       }
       this.snapshots.push(u.state.doc.toString());
+      this.opts.onText?.(u.state.doc.toString());
       const isLocal = u.transactions.some((tr) => tr.docChanged && !tr.annotation(remoteEdit));
       if (isLocal) {
         const unsynced = this.sync.unsyncedEdits + 1;

@@ -133,6 +133,8 @@ export interface MenuItem {
   label: string;
   icon?: IconName;
   danger?: boolean;
+  /** For a choice among items (e.g. a filter): shows a check on the current one. */
+  checked?: boolean;
   run: () => void;
 }
 
@@ -163,9 +165,15 @@ export function openMenu(opts: {
     ...opts.items.map((it) =>
       h(
         'button',
-        { class: `menu__item${it.danger ? ' is-danger' : ''}`, type: 'button', role: 'menuitem' },
+        {
+          class: `menu__item${it.danger ? ' is-danger' : ''}`,
+          type: 'button',
+          role: it.checked === undefined ? 'menuitem' : 'menuitemradio',
+          'aria-checked': it.checked === undefined ? undefined : String(it.checked),
+        },
         it.icon ? icon(it.icon) : null,
         h('span', null, it.label),
+        it.checked ? icon('check', 'icon menu__check') : null,
       ),
     ),
   );

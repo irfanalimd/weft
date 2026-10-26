@@ -386,3 +386,129 @@
     animation: none;
   }
 }
+
+/* ---------- Images (our uploads) ---------- */
+
+/* The `![](/api/files/…)` source stays editable but small and quiet; the picture shows below it. */
+.cm-md-image-src,
+.cm-md-image-src * {
+  color: var(--text-3) !important;
+  font-size: 0.72em;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+/* A line that only holds an (out of focus) image link collapses; the picture below is the content. */
+.cm-md-image-line {
+  height: 4px;
+  overflow: hidden;
+}
+
+.cm-image {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 0 14px;
+}
+
+.cm-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 72vh;
+  width: auto;
+  height: auto;
+  border-radius: 14px;
+  background: var(--bg-sunken);
+  box-shadow: var(--shadow-1);
+  opacity: 0;
+  transition: opacity var(--dur-3) var(--ease);
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.cm-image img.is-loaded {
+  opacity: 1;
+}
+
+.cm-image__missing {
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--bg-sunken);
+  color: var(--text-3);
+  font: 500 13px/1.4 var(--font-ui);
+  text-align: center;
+}
+
+.cm-image-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--bg-sunken);
+  color: var(--text-3);
+  font: 500 13px/1.6 var(--font-ui);
+  vertical-align: 1px;
+}
+
+.cm-image-pending::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-image-pending::before {
+    animation: none;
+  }
+}
+
+/* ---------- Links ---------- */
+
+/* Bare URLs read as links. */
+.cm-md-url {
+  color: var(--accent);
+  text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.cm-md-link .cm-md-url,
+.cm-md-image-src .cm-md-url {
+  color: var(--text-3);
+}
+
+/* The ↗ next to the link under the cursor: one tap opens it. */
+.cm-link-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35em;
+  height: 1.35em;
+  margin: 0 2px 0 4px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 600 0.72em/1 var(--font-ui);
+  text-decoration: none;
+  vertical-align: 0.12em;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  animation: link-open-in var(--dur-2) var(--ease) both;
+}
+
+.cm-link-open:hover {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+
+@keyframes link-open-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}

@@ -16,6 +16,7 @@ import { Presence } from './presence';
 import type { Host } from './host';
 import { docPath, docUrl, noteUrl } from './router';
 import { SharePopover } from './share';
+import { uploadImage } from './images';
 import { touchRecent } from './storage';
 import { SyncPill } from './syncPill';
 import { countWords, deriveTitle, fileName, readingTime } from './text';
@@ -52,6 +53,8 @@ export class App {
   private presence: Presence;
   private pill: SyncPill;
   private shareBtn: HTMLButtonElement;
+  private imageBtn: HTMLButtonElement;
+  private fileInput = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, tabindex: '-1', 'aria-hidden': 'true' });
   private column = h('div', { class: 'column' });
   private editorHost = h('div', { class: 'weft-editor editor-host' });
   private emptyEl = h('div', { class: 'empty-state', hidden: true });
@@ -100,13 +103,23 @@ export class App {
       {
         class: 'btn btn--icon',
         type: 'button',
-        'aria-label': `Commands (${shortcut('K')})`,
+        'aria-label': finePointer.matches ? `Commands (${shortcut('K')})` : 'More',
         'data-tip': `Commands  ${shortcut('K')}`,
         'data-tip-align': 'end',
         onclick: () => this.openPalette(),
       },
-      icon('command'),
+      icon(finePointer.matches ? 'command' : 'more'),
     );
+    this.imageBtn = h(
+      'button',
+      { class: 'btn btn--icon', type: 'button', 'aria-label': 'Add image', 'data-tip': 'Add image', hidden: true, onclick: () => this.pickImage() },
+      icon('image'),
+    );
+    this.fileInput.addEventListener('change', () => {
+      const files = Array.from(this.fileInput.files ?? []);
+      this.fileInput.value = '';
+      if (files.length) this.doc?.editor.insertImages(files);
+    });
     const brand = h('a', { class: 'brand', href: '/', 'aria-label': 'Weft home', 'data-tip': 'Home' });
     brand.innerHTML = logoSvg;
     brand.addEventListener('click', (e) => {
@@ -117,9 +130,9 @@ export class App {
     this.brand = brand;
     this.backBtn = h(
       'button',
-      { class: 'btn back-btn', type: 'button', 'aria-label': 'Back to your wall', onclick: () => this.host.goWall() },
+      { class: 'btn back-btn', type: 'button', 'aria-label': 'Back to your notes', onclick: () => this.host.goWall() },
       icon('arrowLeft'),
-      h('span', null, 'Wall'),
+      h('span', null, 'Notes'),
     );
     this.saveBtn = h(
       'button',
@@ -142,7 +155,7 @@ export class App {
       'header',
       { class: 'topbar' },
       h('div', { class: 'topbar__left' }, this.backBtn, brand, this.titleEl),
-      h('div', { class: 'topbar__right' }, this.presence.el, this.pill.el, this.saveBtn, this.shareBtn, paletteBtn),
+      h('div', { class: 'topbar__right' }, this.presence.el, this.pill.el, this.saveBtn, this.shareBtn, this.imageBtn, paletteBtn, this.fileInput),
     );
     const surface = h('main', { class: 'surface', id: 'main' }, this.column);
     this.column.append(this.editorHost, this.emptyEl);
@@ -165,6 +178,13 @@ export class App {
       passive: true,
     });
     window.addEventListener('mousemove', (e) => this.onPointerMove(e), { passive: true });
+    window.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!(e.target as Element | null)?.closest?.('.cm-content')) this.root.classList.remove('is-typing');
+      },
+      { passive: true },
+    );
   }
 
   // ---------- Routing / doc lifecycle ----------
@@ -207,6 +227,7 @@ export class App {
     this.backBtn.hidden = !note;
     this.brand.hidden = note;
     this.shareBtn.hidden = note;
+    this.imageBtn.hidden = !note;
     this.saveBtn.hidden = note || !this.host.me;
   }
 
@@ -269,6 +290,7 @@ export class App {
       sessionExtensions: session.editorExtensions(),
       placeholder: kind === 'note' ? 'Write something…' : 'Start writing…',
       onUpdate: (u) => this.onEditorUpdate(u),
+      upload: kind === 'note' ? uploadImage : undefined,
     });
     const doc: OpenDoc = {
       id,
@@ -362,8 +384,9 @@ export class App {
     const local = u.transactions.some(
       (tr) => tr.isUserEvent('input') || tr.isUserEvent('delete') || tr.isUserEvent('move') || tr.isUserEvent('undo') || tr.isUserEvent('redo'),
     );
-    // Chrome fades while typing, and comes back when the mouse moves. Touch screens have no hover, so skip it there.
-    if (local && finePointer.matches && !this.root.classList.contains('is-typing')) this.root.classList.add('is-typing');
+    // Chrome fades while typing, and comes back when the mouse moves (or, on touch screens, at the next tap
+    // outside the text: there it only dims, see app.css).
+    if (local && !this.root.classList.contains('is-typing')) this.root.classList.add('is-typing');
     clearTimeout(this.metaTimer);
     this.metaTimer = window.setTimeout(() => this.doc && this.flushMeta(this.doc), 150);
   }
@@ -543,6 +566,13 @@ export class App {
     if (!this.doc || this.doc.kind === 'note') return;
     this.palette.close();
     this.share.toggle(this.shareBtn, docUrl(this.doc.id));
+  }
+
+  /** Open the photo / file picker (on phones it offers the camera too). */
+  pickImage(): void {
+    if (this.doc?.kind !== 'note') return;
+    this.palette.close();
+    this.fileInput.click();
   }
 
   exportMarkdown(): void {

@@ -1,8 +1,9 @@
 // An in-browser fake of the Wall HTTP API (docs/WALL.md), enabled with ?mock. State lives in
 // localStorage so reloads keep it. Flags: ?mock&fresh resets to first-run (setup required).
 // Seeded admin: ali / correct-horse-battery (bootstrap token for setup: "mock-bootstrap-token-0123456789abcdef").
+// Seeded invite key: weft_MockInviteKey123456789abc. Uploaded images are kept as data: URLs.
 
-import type { AdminUser, Note, NoteColor, Role, User } from '../api';
+import type { AdminUser, Invite, Note, NoteColor, Role, User } from '../api';
 
 interface MUser extends AdminUser {
   password: string;
@@ -11,12 +12,21 @@ interface MNote extends Note {
   owner: number;
   text: string;
 }
+interface MInvite extends Invite {
+  key: string;
+}
 interface Db {
   users: MUser[];
   notes: MNote[];
   session: number | null;
   nextUser: number;
+  invites?: MInvite[];
+  nextInvite?: number;
 }
+
+const FILES_KEY = 'weft:mockfiles';
+const SEED_KEY = 'weft_MockInviteKey123456789abc';
+const IMAGE_RE = /!\[[^\]]*\]\((\/api\/files\/[0-9a-f]{64})\)/;
 
 const KEY = 'weft:mockapi';
 const TOKEN = 'mock-bootstrap-token-0123456789abcdef';
@@ -51,14 +61,64 @@ function seed(fresh: boolean): Db {
     created_at: now - age - 60 * MIN,
     updated_at: now - age,
   }));
-  return { users: [admin, sam], notes, session: null, nextUser: 3 };
+  const invites: MInvite[] = [
+    { id: 1, key: SEED_KEY, label: 'Family', uses: 2, created_at: now - 12 * 24 * 60 * MIN, last_used_at: now - 3 * 24 * 60 * MIN },
+  ];
+  return { users: [admin, sam], notes, session: null, nextUser: 3, invites, nextInvite: 2 };
 }
 
-function meta(text: string): { title: string; preview: string } {
-  const lines = text.split('\n');
+function meta(text: string): { title: string; preview: string; image: string | null } {
+  const lines = text.split('\n').filter((l) => !/^\s*!\[[^\]]*\]\([^)]*\)\s*$/.test(l));
   const first = lines.findIndex((l) => l.trim());
   const title = first < 0 ? '' : lines[first].replace(/^#+\s*/, '').trim().slice(0, 120);
-  return { title, preview: lines.slice(first + 1).join('\n').trim().slice(0, 280) };
+  return { title, preview: lines.slice(first + 1).join('\n').trim().slice(0, 280), image: IMAGE_RE.exec(text)?.[1] ?? null };
+}
+
+// ---------- files (data: URLs in localStorage, falling back to memory) ----------
+
+let files: Record<string, string> | null = null;
+function fileStore(): Record<string, string> {
+  if (!files) {
+    try {
+      files = JSON.parse(localStorage.getItem(FILES_KEY) ?? '{}') as Record<string, string>;
+    } catch {
+      files = {};
+    }
+  }
+  return files;
+}
+
+/** The data: URL for a mock-uploaded `/api/files/<hash>`, if we have it. */
+export function fileDataUrl(url: string): string | null {
+  const id = /^\/api\/files\/([0-9a-f]{64})$/.exec(url)?.[1];
+  return id ? (fileStore()[id] ?? null) : null;
+}
+
+function readDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+// ---------- note text (the mock session has no server, so the editor reports text here) ----------
+
+export function mockNoteText(id: string): string | null {
+  return db.notes.find((n) => n.id === id)?.text ?? null;
+}
+
+export function mockSaveNoteText(id: string, text: string): void {
+  const n = db.notes.find((x) => x.id === id);
+  if (!n || n.text === text) return;
+  Object.assign(n, { text, ...meta(text), updated_at: Date.now() });
+  save();
+}
+
+function inviteKey(): string {
+  const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  return 'weft_' + Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => B58[b % 58]).join('');
 }
 
 let db: Db = load();
@@ -110,9 +170,12 @@ export async function handle(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
   const method = req.method;
-  const body = method === 'GET' || method === 'DELETE' ? {} : await req.json().catch(() => ({}));
+  const isJson = (req.headers.get('Content-Type') ?? '').includes('json');
+  const body = method === 'GET' || method === 'DELETE' || !isJson ? {} : await req.json().catch(() => ({}));
   const me = db.users.find((u) => u.id === db.session && !u.disabled) ?? null;
   const done = (r: Response) => (save(), r);
+  db.invites ??= [];
+  db.nextInvite ??= 1;
 
   if (path === '/api/auth/status') {
     return json(200, { setup_required: db.users.length === 0, anonymous_docs: true, user: me ? pubUser(me) : null });
@@ -135,6 +198,22 @@ export async function handle(req: Request): Promise<Response> {
     db.session = u.id;
     return done(json(200, { user: pubUser(u) }));
   }
+  if (path === '/api/auth/join' && method === 'POST') {
+    const inv = db.invites.find((i) => i.key === String(body.key ?? '').trim());
+    if (!inv) {
+      if (++failures >= 5) return err(429, 'too many attempts', { 'Retry-After': '42' });
+      return err(403, "That invite key isn't valid");
+    }
+    if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(String(body.username)) || String(body.password ?? '').length < 10) return err(400, 'check the username and password');
+    if (db.users.some((u) => u.username.toLowerCase() === String(body.username).toLowerCase())) return err(409, 'That username is taken');
+    const u: MUser = { id: db.nextUser++, username: body.username, password: body.password, role: 'user', disabled: false, created_at: Date.now(), note_count: 0 };
+    db.users.push(u);
+    inv.uses++;
+    inv.last_used_at = Date.now();
+    db.session = u.id;
+    failures = 0;
+    return done(json(201, { user: pubUser(u) }));
+  }
   if (path === '/api/auth/logout' && method === 'POST') {
     db.session = null;
     return done(json(204));
@@ -145,6 +224,22 @@ export async function handle(req: Request): Promise<Response> {
     if (body.current !== me.password) return err(403, 'current password is wrong');
     me.password = body.new;
     return done(json(204));
+  }
+
+  if (path === '/api/files' && method === 'POST') {
+    const type = req.headers.get('Content-Type') ?? '';
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(type)) return err(415, "That file type isn't supported");
+    const blob = await req.blob();
+    if (blob.size > 10 * 1024 * 1024) return err(413, 'That image is too large (max 10 MB)');
+    const id = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())), (b) => b.toString(16).padStart(2, '0')).join('');
+    const store = fileStore();
+    store[id] ??= await readDataUrl(new Blob([blob], { type }));
+    try {
+      localStorage.setItem(FILES_KEY, JSON.stringify(store));
+    } catch {
+      /* quota: keep it in memory for this page load */
+    }
+    return json(201, { id, url: `/api/files/${id}`, type, size: blob.size });
   }
 
   if (path === '/api/notes' && method === 'GET') {
@@ -184,6 +279,19 @@ export async function handle(req: Request): Promise<Response> {
 
   if (path.startsWith('/api/admin/')) {
     if (me.role !== 'admin') return err(403, 'admins only');
+    const pubInvite = ({ key: _k, ...i }: MInvite): Invite => i;
+    if (path === '/api/admin/invites' && method === 'GET') return json(200, [...db.invites].reverse().map(pubInvite));
+    if (path === '/api/admin/invites' && method === 'POST') {
+      const inv: MInvite = { id: db.nextInvite++, key: inviteKey(), label: String(body.label ?? '').trim().slice(0, 80), uses: 0, created_at: Date.now(), last_used_at: null };
+      db.invites.push(inv);
+      return done(json(201, { invite: pubInvite(inv), key: inv.key }));
+    }
+    const im = /^\/api\/admin\/invites\/(\d+)$/.exec(path);
+    if (im && method === 'DELETE') {
+      const before = db.invites.length;
+      db.invites = db.invites.filter((i) => i.id !== Number(im[1]));
+      return before === db.invites.length ? err(404, 'no such invite') : done(json(204));
+    }
     if (path === '/api/admin/users' && method === 'GET') return json(200, db.users.map(adminUser));
     if (path === '/api/admin/users' && method === 'POST') {
       if (db.users.some((u) => u.username.toLowerCase() === String(body.username).toLowerCase())) return err(409, 'username is taken');

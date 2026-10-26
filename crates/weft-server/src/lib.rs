@@ -12,6 +12,7 @@
 pub mod api;
 pub mod auth;
 pub mod db;
+pub mod export;
 pub mod store;
 
 use std::collections::HashMap;
@@ -24,12 +25,13 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Bytes;
+use axum::extract::DefaultBodyLimit;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message as WsMessage, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, patch, post};
+use axum::routing::{any, delete, get, patch, post};
 use tokio::sync::{mpsc, oneshot};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
@@ -69,6 +71,10 @@ pub struct Limits {
     pub max_doc_bytes: u64,
     /// `WEFT_LIMIT_ROOMS`: documents loaded in memory at once.
     pub max_rooms: usize,
+    /// `WEFT_LIMIT_FILE_BYTES`: max size of one uploaded image.
+    pub max_file_bytes: u64,
+    /// `WEFT_LIMIT_USER_FILES_BYTES`: max total size of one user's uploaded images.
+    pub max_user_files_bytes: u64,
     /// `WEFT_ALLOWED_ORIGINS`: extra allowed `Origin`s (full origins or bare hosts), besides
     /// same-host. Comma-separated.
     pub allowed_origins: Vec<String>,
@@ -84,6 +90,8 @@ impl Default for Limits {
             hello_timeout: Duration::from_secs(10),
             max_doc_bytes: 16 << 20,
             max_rooms: 2000,
+            max_file_bytes: 10 << 20,
+            max_user_files_bytes: 1 << 30,
             allowed_origins: Vec::new(),
         }
     }
@@ -116,6 +124,8 @@ impl Limits {
             )?),
             max_doc_bytes: env_num("WEFT_LIMIT_DOC_BYTES", d.max_doc_bytes)?,
             max_rooms: env_num("WEFT_LIMIT_ROOMS", d.max_rooms)?,
+            max_file_bytes: env_num("WEFT_LIMIT_FILE_BYTES", d.max_file_bytes)?,
+            max_user_files_bytes: env_num("WEFT_LIMIT_USER_FILES_BYTES", d.max_user_files_bytes)?,
             allowed_origins: std::env::var("WEFT_ALLOWED_ORIGINS")
                 .unwrap_or_default()
                 .split(',')
@@ -125,6 +135,9 @@ impl Limits {
         };
         if !(limits.msg_rate > 0.0 && limits.msg_burst >= 1.0) {
             return Err("WEFT_LIMIT_MSG_RATE must be > 0 and WEFT_LIMIT_MSG_BURST >= 1".into());
+        }
+        if limits.max_file_bytes == 0 || limits.max_file_bytes > 1 << 30 {
+            return Err("WEFT_LIMIT_FILE_BYTES must be between 1 and 1073741824".into());
         }
         Ok(limits)
     }
@@ -280,13 +293,20 @@ pub struct AppState {
     pub(crate) anonymous_docs: bool,
     /// Authenticated note sockets by connection id.
     sockets: Mutex<HashMap<u64, SocketReg>>,
+    /// Image blobs (`files/<sha256hex>`).
+    pub(crate) files_dir: PathBuf,
+    /// Serializes blob writes/deletes with their `files` rows, so a blob is never removed
+    /// while an upload of the same bytes is about to reference it.
+    pub(crate) files_lock: Mutex<()>,
 }
 
 impl AppState {
-    /// Opens `<data_dir>/{docs,notes}/` and `<data_dir>/weft.db` (running migrations).
+    /// Opens `<data_dir>/{docs,notes,files}/` and `<data_dir>/weft.db` (running migrations).
     pub fn open(config: &Config) -> io::Result<Arc<Self>> {
         let db = Db::open(&config.data_dir.join("weft.db"))
             .map_err(|e| io::Error::other(format!("opening weft.db: {e}")))?;
+        let files_dir = config.data_dir.join("files");
+        std::fs::create_dir_all(&files_dir)?;
         Ok(Arc::new(AppState {
             store: DocStore::new(&config.data_dir)?,
             notes: DocStore::in_subdir(&config.data_dir, "notes")?,
@@ -302,6 +322,8 @@ impl AppState {
             bootstrap_token: config.bootstrap_token.clone(),
             anonymous_docs: config.anonymous_docs,
             sockets: Mutex::new(HashMap::new()),
+            files_dir,
+            files_lock: Mutex::new(()),
         }))
     }
 
@@ -376,10 +398,14 @@ impl AppState {
         }
     }
 
-    /// Recomputes title/preview/FTS for a note from its text.
+    /// Recomputes title/preview/image/FTS for a note from its text.
     pub(crate) fn refresh_note_meta(&self, id: &str, text: &str) {
         let (title, preview) = db::title_and_preview(text);
-        if let Err(e) = self.db.refresh_note(id, &title, &preview, text) {
+        let image = db::first_image(text);
+        if let Err(e) = self
+            .db
+            .refresh_note(id, &title, &preview, image.as_deref(), text)
+        {
             tracing::error!(note = id, error = %e, "refreshing note metadata failed");
         }
     }
@@ -709,7 +735,7 @@ fn origin_allowed(headers: &HeaderMap, allowed: &[String]) -> bool {
     host.as_deref() == Some(origin_host) || allowed.iter().any(|a| *a == origin || a == origin_host)
 }
 
-fn human_bytes(n: u64) -> String {
+pub(crate) fn human_bytes(n: u64) -> String {
     if n >= 1 << 20 {
         format!("{} MiB", n >> 20)
     } else {
@@ -851,6 +877,19 @@ pub fn app(state: Arc<AppState>, static_dir: PathBuf) -> Router {
             patch(api::patch_note).delete(api::delete_note),
         )
         .route("/api/notes/{id}/export.md", get(api::export_note))
+        .route("/api/auth/join", post(api::join))
+        .route(
+            "/api/admin/invites",
+            get(api::list_invites).post(api::create_invite),
+        )
+        .route("/api/admin/invites/{id}", delete(api::delete_invite))
+        .route(
+            "/api/files",
+            post(api::upload_file).layer(DefaultBodyLimit::max(
+                usize::try_from(state.limits.max_file_bytes).unwrap_or(usize::MAX),
+            )),
+        )
+        .route("/api/files/{id}", get(api::get_file))
         .route(
             "/api/admin/users",
             get(api::admin_list).post(api::admin_create),

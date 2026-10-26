@@ -1,9 +1,13 @@
 //! JSON HTTP API for accounts, notes and admin (`docs/WALL.md` "HTTP API").
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, Write};
 use std::sync::Arc;
 
 use axum::Json;
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{FromRequest, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -14,7 +18,9 @@ use serde_json::json;
 use crate::auth::{
     self, AdminUser, ClientIp, CurrentUser, Session, check_password_rules, valid_username,
 };
-use crate::db::{AdminUserRow, DbError, NOTE_COLORS, Note, NoteFilter};
+use crate::db::{
+    AddFile, AdminUserRow, DbError, JoinOutcome, NOTE_COLORS, Note, NoteFilter, valid_file_id,
+};
 use crate::{AppState, RoomKey, valid_doc_id, valid_note_id};
 
 /// `{ "error": "..." }` with a status code (and `Retry-After` for 429).
@@ -217,6 +223,58 @@ pub async fn logout(
     Ok(with_cookie(
         StatusCode::NO_CONTENT.into_response(),
         auth::clear_cookie(),
+    ))
+}
+
+const BAD_INVITE: &str = "That invite key isn't valid";
+
+#[derive(Deserialize)]
+pub struct JoinBody {
+    key: String,
+    username: String,
+    password: String,
+}
+
+/// `POST /api/auth/join`: creates a regular account with an invite key and signs it in.
+/// Bad keys count against the same per-IP throttle as failed logins.
+pub async fn join(
+    State(state): State<Arc<AppState>>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    JsonBody(body): JsonBody<JoinBody>,
+) -> ApiResult {
+    state
+        .throttle
+        .attempt(ip, None)
+        .map_err(ApiError::too_many)?;
+    let key_hash = auth::sha256(body.key.trim().as_bytes());
+    if !state.db.invite_exists(&key_hash).map_err(ApiError::db)? {
+        tracing::info!(%ip, "join with a bad invite key");
+        return Err(ApiError::forbidden(BAD_INVITE));
+    }
+    state.throttle.forgive(ip, None);
+    if !valid_username(&body.username) {
+        return Err(ApiError::bad_request(
+            "username must be 3-32 characters: letters, digits, _ . -",
+        ));
+    }
+    check_password_rules(&body.password)?;
+    let hash = auth::hash_password(body.password).await?;
+    let user = match state
+        .db
+        .join_with_invite(&key_hash, &body.username, &hash)
+        .map_err(ApiError::db)?
+    {
+        JoinOutcome::Created(user) => user,
+        // Revoked while we were hashing.
+        JoinOutcome::BadKey => return Err(ApiError::forbidden(BAD_INVITE)),
+        JoinOutcome::UsernameTaken => return Err(ApiError::conflict("username already taken")),
+    };
+    tracing::info!(username = user.username, "user joined with an invite key");
+    let cookie = auth::new_session(&state, user.id, &headers)?;
+    Ok(with_cookie(
+        (StatusCode::CREATED, Json(json!({ "user": user }))).into_response(),
+        cookie,
     ))
 }
 
@@ -537,7 +595,19 @@ pub async fn admin_delete(
     {
         return Err(ApiError::forbidden("can't delete the last admin"));
     }
-    let notes = state.db.delete_user(id).map_err(ApiError::db)?;
+    let notes = {
+        // Under the files lock, so no upload can start referencing a blob we're removing.
+        let _files = state.files_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let (notes, orphans) = state.db.delete_user(id).map_err(ApiError::db)?;
+        for hash in &orphans {
+            if let Err(e) = std::fs::remove_file(state.files_dir.join(hash))
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                tracing::error!(hash, error = %e, "deleting file blob failed");
+            }
+        }
+        notes
+    };
     state.kill_sockets(|r| r.user_id == id);
     for note in &notes {
         state.drop_note_content(note);
@@ -549,4 +619,206 @@ pub async fn admin_delete(
         "user deleted"
     );
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+// ---- invites ----
+
+pub async fn list_invites(State(state): State<Arc<AppState>>, _: AdminUser) -> ApiResult {
+    Ok(Json(state.db.list_invites().map_err(ApiError::db)?).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct CreateInviteBody {
+    #[serde(default)]
+    label: Option<String>,
+}
+
+pub async fn create_invite(
+    State(state): State<Arc<AppState>>,
+    AdminUser(admin): AdminUser,
+    JsonBody(body): JsonBody<CreateInviteBody>,
+) -> ApiResult {
+    let label = body.label.unwrap_or_default().trim().to_string();
+    if label.chars().count() > 100 || label.chars().any(char::is_control) {
+        return Err(ApiError::bad_request(
+            "label must be at most 100 characters, on one line",
+        ));
+    }
+    let key = auth::new_invite_key();
+    let invite = state
+        .db
+        .create_invite(&auth::sha256(key.as_bytes()), &label, admin.user.id)
+        .map_err(ApiError::db)?;
+    tracing::info!(by = admin.user.username, id = invite.id, "invite created");
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "invite": invite, "key": key })),
+    )
+        .into_response())
+}
+
+pub async fn delete_invite(
+    State(state): State<Arc<AppState>>,
+    AdminUser(admin): AdminUser,
+    Path(id): Path<i64>,
+) -> ApiResult {
+    if !state.db.delete_invite(id).map_err(ApiError::db)? {
+        return Err(ApiError::not_found("no such invite"));
+    }
+    tracing::info!(by = admin.user.username, id, "invite revoked");
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+// ---- files ----
+
+/// The image type from the magic bytes (only the four types we serve).
+fn sniff_image(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// Writes `files/<hash>` atomically: temp file, fsync, rename, fsync the directory.
+fn write_blob(state: &AppState, hash: &str, bytes: &[u8]) -> io::Result<()> {
+    let tmp = state.files_dir.join(format!(".{hash}.tmp"));
+    {
+        let mut f = File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, state.files_dir.join(hash))?;
+    if let Ok(d) = File::open(&state.files_dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
+/// Stores the blob (if new) and records it for `owner`, under the files lock.
+fn store_file(
+    state: &AppState,
+    owner: i64,
+    hash: &str,
+    mime: &str,
+    bytes: &[u8],
+) -> ApiResult<AddFile> {
+    let _files = state.files_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let path = state.files_dir.join(hash);
+    let fresh = !path.exists();
+    if fresh {
+        write_blob(state, hash, bytes).map_err(|e| {
+            tracing::error!(hash, error = %e, "writing file blob failed");
+            ApiError::internal()
+        })?;
+    }
+    let res = state
+        .db
+        .add_file(
+            owner,
+            hash,
+            mime,
+            bytes.len() as i64,
+            state.limits.max_user_files_bytes,
+        )
+        .map_err(ApiError::db);
+    if fresh && !matches!(res, Ok(AddFile::Added)) {
+        let _ = std::fs::remove_file(&path);
+    }
+    res
+}
+
+/// `POST /api/files`: raw image bytes (the middleware checked `Origin` and `Content-Type`).
+pub async fn upload_file(
+    State(state): State<Arc<AppState>>,
+    CurrentUser(s): CurrentUser,
+    body: Result<Bytes, BytesRejection>,
+) -> ApiResult {
+    let max = state.limits.max_file_bytes;
+    let body = body.map_err(|e| {
+        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("images can be at most {}", crate::human_bytes(max)),
+            )
+        } else {
+            ApiError::bad_request(e.body_text())
+        }
+    })?;
+    let Some(mime) = sniff_image(&body) else {
+        return Err(ApiError::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "only PNG, JPEG, WebP and GIF images are supported",
+        ));
+    };
+    let hash = auth::hex(&auth::sha256(&body));
+    let size = body.len();
+    let owner = s.user.id;
+    let (st, h) = (state.clone(), hash.clone());
+    let res = tokio::task::spawn_blocking(move || store_file(&st, owner, &h, mime, &body))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    if matches!(res, AddFile::QuotaExceeded) {
+        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "Storage full"));
+    }
+    if matches!(res, AddFile::Added) {
+        tracing::info!(user = owner, hash, size, mime, "file uploaded");
+    }
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            json!({ "id": hash, "url": format!("/api/files/{hash}"), "type": mime, "size": size }),
+        ),
+    )
+        .into_response())
+}
+
+/// `GET /api/files/:id`: owner only (`404` for anyone else).
+pub async fn get_file(
+    State(state): State<Arc<AppState>>,
+    CurrentUser(s): CurrentUser,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let not_found = || ApiError::not_found("no such file");
+    if !valid_file_id(&id) {
+        return Err(not_found());
+    }
+    let mime = state
+        .db
+        .file_mime(s.user.id, &id)
+        .map_err(ApiError::db)?
+        .ok_or_else(not_found)?;
+    let bytes = match tokio::fs::read(state.files_dir.join(&id)).await {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            tracing::error!(hash = id, "file row without a blob");
+            return Err(not_found());
+        }
+        Err(e) => {
+            tracing::error!(hash = id, error = %e, "reading file blob failed");
+            return Err(ApiError::internal());
+        }
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; sandbox".into(),
+            ),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable".into(),
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
 }

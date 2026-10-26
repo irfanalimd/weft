@@ -21,8 +21,16 @@ const opener: SessionOpener = useMock
       // The mock is a separate chunk so it costs nothing in normal use.
       const m = await import('./dev/mockSession');
       const opts = m.mockOptionsFromUrl(location.search);
-      // Private notes are yours alone: no fake collaborators, no flaky network.
-      return m.openMockSession(docId, kind === 'note' ? { peers: 0, empty: true, flaky: false } : opts);
+      if (kind !== 'note') return m.openMockSession(docId, opts);
+      // Private notes are yours alone: no fake collaborators, no flaky network. The mock API keeps their text.
+      const api = await import('./dev/mockApi');
+      return m.openMockSession(docId, {
+        peers: 0,
+        empty: true,
+        flaky: false,
+        initial: api.mockNoteText(docId) ?? '',
+        onText: (text) => api.mockSaveNoteText(docId, text),
+      });
     }
   : (docId, kind) => openSession(docId, { kind });
 

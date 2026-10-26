@@ -15,7 +15,8 @@ pub use rusqlite::Error as DbError;
 pub type DbResult<T> = Result<T, DbError>;
 
 /// Ordered migrations; `user_version` = number applied.
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE users (
   id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('admin','user')), disabled INTEGER NOT NULL DEFAULT 0,
@@ -33,7 +34,18 @@ CREATE TABLE notes (
 CREATE INDEX notes_owner ON notes(owner_id, pinned, updated_at);
 -- rowid of a notes_fts row == rowid of its notes row.
 CREATE VIRTUAL TABLE notes_fts USING fts5(id UNINDEXED, body);
-"#];
+"#,
+    r#"
+CREATE TABLE invites (
+  id INTEGER PRIMARY KEY, key_hash BLOB NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '',
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL, created_at INTEGER NOT NULL,
+  uses INTEGER NOT NULL DEFAULT 0, last_used_at INTEGER);
+CREATE TABLE files (owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, hash TEXT NOT NULL,
+  mime TEXT NOT NULL, size INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (owner_id, hash));
+CREATE INDEX files_hash ON files(hash);
+ALTER TABLE notes ADD COLUMN image TEXT;
+"#,
+];
 
 pub const NOTE_COLORS: &[&str] = &[
     "default", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray",
@@ -79,6 +91,34 @@ pub struct Note {
     pub archived: bool,
     pub created_at: i64,
     pub updated_at: i64,
+    /// URL of the first `/api/files/<hash>` image in the text.
+    pub image: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Invite {
+    pub id: i64,
+    pub label: String,
+    pub uses: i64,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
+/// Result of [`Db::join_with_invite`].
+pub enum JoinOutcome {
+    Created(User),
+    BadKey,
+    UsernameTaken,
+}
+
+/// Result of [`Db::add_file`].
+pub enum AddFile {
+    /// Newly recorded for this owner.
+    Added,
+    /// This owner already had these bytes.
+    Exists,
+    /// It would push the owner past their storage quota.
+    QuotaExceeded,
 }
 
 /// A user row with its password hash (login only).
@@ -99,8 +139,8 @@ pub struct Db {
     conn: Mutex<Connection>,
 }
 
-const NOTE_COLS: &str =
-    "n.id, n.title, n.preview, n.color, n.pinned, n.archived, n.created_at, n.updated_at";
+const NOTE_COLS: &str = "n.id, n.title, n.preview, n.color, n.pinned, n.archived, n.created_at, \
+     n.updated_at, n.image";
 
 fn note_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
@@ -112,7 +152,25 @@ fn note_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
         archived: r.get(5)?,
         created_at: r.get(6)?,
         updated_at: r.get(7)?,
+        image: r.get(8)?,
     })
+}
+
+const INVITE_COLS: &str = "id, label, uses, created_at, last_used_at";
+
+fn invite_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Invite> {
+    Ok(Invite {
+        id: r.get(0)?,
+        label: r.get(1)?,
+        uses: r.get(2)?,
+        created_at: r.get(3)?,
+        last_used_at: r.get(4)?,
+    })
+}
+
+fn is_constraint(e: &rusqlite::Error) -> bool {
+    matches!(e, rusqlite::Error::SqliteFailure(e, _)
+        if e.code == rusqlite::ErrorCode::ConstraintViolation)
 }
 
 const ADMIN_COLS: &str = "u.id, u.username, u.role, u.disabled, u.created_at, \
@@ -154,6 +212,30 @@ impl Db {
         };
         db.migrate()?;
         Ok(db)
+    }
+
+    /// Opens an existing database read-only (no migrations; used by `export-notes`). Fails if
+    /// the schema is older than this binary's.
+    pub fn open_read_only(path: &Path) -> Result<Db, String> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| format!("opening {}: {e}", path.display()))?;
+        let version: i64 = conn
+            .busy_timeout(std::time::Duration::from_secs(5))
+            .and_then(|_| conn.pragma_query_value(None, "user_version", |r| r.get(0)))
+            .map_err(|e| format!("reading {}: {e}", path.display()))?;
+        if version < MIGRATIONS.len() as i64 {
+            return Err(format!(
+                "{} has schema version {version}, this binary needs {}; start weft-server once to migrate it",
+                path.display(),
+                MIGRATIONS.len()
+            ));
+        }
+        Ok(Db {
+            conn: Mutex::new(conn),
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
@@ -210,11 +292,7 @@ impl Db {
         let conn = self.lock();
         match Self::insert_user(&conn, username, hash, role) {
             Ok(u) => Ok(Some(u.id)),
-            Err(rusqlite::Error::SqliteFailure(e, _))
-                if e.code == rusqlite::ErrorCode::ConstraintViolation =>
-            {
-                Ok(None)
-            }
+            Err(e) if is_constraint(&e) => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -300,12 +378,17 @@ impl Db {
         Ok(())
     }
 
-    /// Deletes a user (sessions and notes cascade) and returns the ids of their notes.
-    pub fn delete_user(&self, id: i64) -> DbResult<Vec<String>> {
+    /// Deletes a user (sessions, notes and file rows cascade). Returns the ids of their notes
+    /// and the file hashes nobody references any more (their blobs can be deleted).
+    pub fn delete_user(&self, id: i64) -> DbResult<(Vec<String>, Vec<String>)> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let ids: Vec<String> = {
             let mut st = tx.prepare("SELECT id FROM notes WHERE owner_id = ?1")?;
+            st.query_map([id], |r| r.get(0))?.collect::<DbResult<_>>()?
+        };
+        let hashes: Vec<String> = {
+            let mut st = tx.prepare("SELECT hash FROM files WHERE owner_id = ?1")?;
             st.query_map([id], |r| r.get(0))?.collect::<DbResult<_>>()?
         };
         tx.execute(
@@ -313,8 +396,156 @@ impl Db {
             [id],
         )?;
         tx.execute("DELETE FROM users WHERE id = ?1", [id])?;
+        let mut orphans = Vec::new();
+        {
+            let mut st = tx.prepare("SELECT EXISTS (SELECT 1 FROM files WHERE hash = ?1)")?;
+            for h in hashes {
+                if !st.query_row([&h], |r| r.get::<_, bool>(0))? {
+                    orphans.push(h);
+                }
+            }
+        }
         tx.commit()?;
-        Ok(ids)
+        Ok((ids, orphans))
+    }
+
+    /// An enabled-or-not user by name (for `export-notes`).
+    pub fn user_by_name(&self, username: &str) -> DbResult<Option<User>> {
+        self.lock()
+            .query_row(
+                "SELECT id, username, role FROM users WHERE username = ?1",
+                [username],
+                |r| {
+                    Ok(User {
+                        id: r.get(0)?,
+                        username: r.get(1)?,
+                        role: r.get(2)?,
+                    })
+                },
+            )
+            .optional()
+    }
+
+    // ---- invites ----
+
+    pub fn list_invites(&self) -> DbResult<Vec<Invite>> {
+        let conn = self.lock();
+        let mut st = conn.prepare(&format!(
+            "SELECT {INVITE_COLS} FROM invites ORDER BY created_at DESC, id DESC"
+        ))?;
+        st.query_map([], invite_row)?.collect()
+    }
+
+    pub fn create_invite(&self, key_hash: &[u8; 32], label: &str, by: i64) -> DbResult<Invite> {
+        let conn = self.lock();
+        conn.execute(
+            "INSERT INTO invites (key_hash, label, created_by, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![&key_hash[..], label, by, now_ms()],
+        )?;
+        conn.query_row(
+            &format!("SELECT {INVITE_COLS} FROM invites WHERE id = ?1"),
+            [conn.last_insert_rowid()],
+            invite_row,
+        )
+    }
+
+    /// `Ok(false)` if there was no such invite.
+    pub fn delete_invite(&self, id: i64) -> DbResult<bool> {
+        Ok(self
+            .lock()
+            .execute("DELETE FROM invites WHERE id = ?1", [id])?
+            > 0)
+    }
+
+    pub fn invite_exists(&self, key_hash: &[u8; 32]) -> DbResult<bool> {
+        self.lock().query_row(
+            "SELECT EXISTS (SELECT 1 FROM invites WHERE key_hash = ?1)",
+            [&key_hash[..]],
+            |r| r.get(0),
+        )
+    }
+
+    /// Creates a role `user` account with an invite key, counting the use in the same
+    /// transaction (so a key revoked meanwhile creates nothing).
+    pub fn join_with_invite(
+        &self,
+        key_hash: &[u8; 32],
+        username: &str,
+        hash: &str,
+    ) -> DbResult<JoinOutcome> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let used = tx.execute(
+            "UPDATE invites SET uses = uses + 1, last_used_at = ?2 WHERE key_hash = ?1",
+            params![&key_hash[..], now_ms()],
+        )?;
+        if used == 0 {
+            return Ok(JoinOutcome::BadKey);
+        }
+        let user = match Self::insert_user(&tx, username, hash, "user") {
+            Ok(u) => u,
+            Err(e) if is_constraint(&e) => return Ok(JoinOutcome::UsernameTaken),
+            Err(e) => return Err(e),
+        };
+        tx.commit()?;
+        Ok(JoinOutcome::Created(user))
+    }
+
+    // ---- files ----
+
+    /// Records `hash` for `owner` unless it's already theirs or it would exceed `quota` bytes
+    /// in total.
+    pub fn add_file(
+        &self,
+        owner: i64,
+        hash: &str,
+        mime: &str,
+        size: i64,
+        quota: u64,
+    ) -> DbResult<AddFile> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM files WHERE owner_id = ?1 AND hash = ?2)",
+            params![owner, hash],
+            |r| r.get(0),
+        )?;
+        if exists {
+            return Ok(AddFile::Exists);
+        }
+        let used: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(size), 0) FROM files WHERE owner_id = ?1",
+            [owner],
+            |r| r.get(0),
+        )?;
+        if (used + size) as u64 > quota {
+            return Ok(AddFile::QuotaExceeded);
+        }
+        tx.execute(
+            "INSERT INTO files (owner_id, hash, mime, size, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![owner, hash, mime, size, now_ms()],
+        )?;
+        tx.commit()?;
+        Ok(AddFile::Added)
+    }
+
+    /// The stored MIME type of `owner`'s file `hash`.
+    pub fn file_mime(&self, owner: i64, hash: &str) -> DbResult<Option<String>> {
+        self.lock()
+            .query_row(
+                "SELECT mime FROM files WHERE owner_id = ?1 AND hash = ?2",
+                params![owner, hash],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    /// `(hash, mime)` of every file of `owner`.
+    pub fn user_files(&self, owner: i64) -> DbResult<Vec<(String, String)>> {
+        let conn = self.lock();
+        let mut st = conn.prepare("SELECT hash, mime FROM files WHERE owner_id = ?1")?;
+        st.query_map([owner], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
     }
 
     // ---- sessions ----
@@ -398,11 +629,7 @@ impl Db {
         );
         match r {
             Ok(_) => Ok(true),
-            Err(rusqlite::Error::SqliteFailure(e, _))
-                if e.code == rusqlite::ErrorCode::ConstraintViolation =>
-            {
-                Ok(false)
-            }
+            Err(e) if is_constraint(&e) => Ok(false),
             Err(e) => Err(e),
         }
     }
@@ -457,6 +684,15 @@ impl Db {
         }
     }
 
+    /// All of `owner`'s notes, archived included (for `export-notes`).
+    pub fn all_notes(&self, owner: i64) -> DbResult<Vec<Note>> {
+        let conn = self.lock();
+        let mut st = conn.prepare(&format!(
+            "SELECT {NOTE_COLS} FROM notes n WHERE n.owner_id = ?1 ORDER BY n.created_at, n.id"
+        ))?;
+        st.query_map([owner], note_row)?.collect()
+    }
+
     pub fn patch_note(
         &self,
         id: &str,
@@ -474,13 +710,21 @@ impl Db {
         Ok(())
     }
 
-    /// Refreshes title/preview/updated_at and the FTS row (no-op if the note was deleted).
-    pub fn refresh_note(&self, id: &str, title: &str, preview: &str, body: &str) -> DbResult<()> {
+    /// Refreshes title/preview/image/updated_at and the FTS row (no-op if the note was
+    /// deleted).
+    pub fn refresh_note(
+        &self,
+        id: &str,
+        title: &str,
+        preview: &str,
+        image: Option<&str>,
+        body: &str,
+    ) -> DbResult<()> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let changed = tx.execute(
-            "UPDATE notes SET title = ?2, preview = ?3, updated_at = ?4 WHERE id = ?1",
-            params![id, title, preview, now_ms()],
+            "UPDATE notes SET title = ?2, preview = ?3, image = ?5, updated_at = ?4 WHERE id = ?1",
+            params![id, title, preview, now_ms(), image],
         )?;
         if changed > 0 {
             tx.execute(
@@ -530,6 +774,47 @@ pub fn title_and_preview(text: &str) -> (String, String) {
     let rest: Vec<&str> = lines.collect();
     let preview = truncate(rest.join("\n").trim(), 280);
     (title, preview)
+}
+
+/// `true` for exactly 64 lowercase hex chars (a file id).
+pub fn valid_file_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Every `/api/files/<hash>` hash used as the destination of a Markdown image
+/// (`![alt](/api/files/<hash>)`, optionally `<...>`-wrapped or followed by a title), in order.
+pub fn image_hashes(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("![") {
+        rest = &rest[i + 2..];
+        // Alt text: up to the first `]` on the same line, followed directly by `(`.
+        let Some(close) = rest.find(']') else { break };
+        let alt = &rest[..close];
+        if alt.contains('\n') {
+            continue;
+        }
+        let Some(dest) = rest[close + 1..].strip_prefix('(') else {
+            continue;
+        };
+        let dest = dest.trim_start_matches([' ', '<']);
+        if let Some(h) = dest.strip_prefix("/api/files/")
+            && h.len() >= 64
+            && h.is_char_boundary(64)
+            && valid_file_id(&h[..64])
+            && h[64..].starts_with([')', ' ', '>', '"', '\''])
+        {
+            out.push(&h[..64]);
+        }
+    }
+    out
+}
+
+/// The URL of the note's cover image: its first `/api/files/<hash>` Markdown image.
+pub fn first_image(text: &str) -> Option<String> {
+    image_hashes(text)
+        .first()
+        .map(|h| format!("/api/files/{h}"))
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {

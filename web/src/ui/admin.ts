@@ -1,12 +1,13 @@
-// /admin: create accounts, reset passwords, disable/enable, promote, delete. Admins only.
+// /admin: invite keys, create accounts, reset passwords, disable/enable, promote, delete. Admins only.
 
-import { api, checkPassword, checkUsername, errorMessage, type AdminUser, type Role } from '../api';
+import { api, checkPassword, checkUsername, errorMessage, type AdminUser, type Invite, type Role } from '../api';
 import { openAccountMenu } from './account';
 import { h, relativeTime } from './dom';
 import { copyText } from './exportDoc';
 import type { Host } from './host';
 import { icon } from './icons';
 import { busy, confirmDialog, field, formError, openMenu, openModal, showError, type MenuItem } from './modal';
+import { inviteUrl } from './router';
 import { initials } from './text';
 import { toast } from './toast';
 
@@ -68,9 +69,13 @@ export class AdminView {
   private count = h('span', { class: 'panel__count' });
   private listError = formError();
   private created = h('div', { class: 'created', hidden: true, role: 'status' });
+  private invites: Invite[] = [];
+  private inviteList = h('ul', { class: 'invites', 'aria-label': 'Invite keys' });
+  private inviteError = formError();
+  private newKey = h('div', { class: 'new-key', hidden: true, role: 'status' });
 
   constructor(private host: Host) {
-    const back = h('button', { class: 'btn back-btn', type: 'button', onclick: () => host.goWall() }, icon('arrowLeft'), h('span', null, 'Wall'));
+    const back = h('button', { class: 'btn back-btn', type: 'button', onclick: () => host.goWall() }, icon('arrowLeft'), h('span', null, 'Notes'));
     const avatar = h('button', { class: 'account-btn', type: 'button', 'aria-label': 'Account', 'aria-haspopup': 'menu' }, initials(host.me?.username ?? '?'));
     avatar.addEventListener('click', () => openAccountMenu(host, avatar));
 
@@ -81,15 +86,27 @@ export class AdminView {
       h(
         'main',
         { class: 'page-main', id: 'main' },
-        h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Add a person'), h('p', { class: 'panel__sub' }, 'They sign in with this username and password, then can change the password from their account menu.'), this.createForm(), this.created),
+        h(
+          'section',
+          { class: 'panel' },
+          h('h2', { class: 'panel__title' }, 'Invite keys'),
+          h('p', { class: 'panel__sub' }, 'Anyone with a key can make their own account. Keys work until you revoke them; accounts already made stay.'),
+          this.inviteForm(),
+          this.newKey,
+          this.inviteError,
+          this.inviteList,
+        ),
         h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'People', this.count), this.listError, this.list),
+        h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Add a person'), h('p', { class: 'panel__sub' }, 'They sign in with this username and password, then can change the password from their account menu.'), this.createForm(), this.created),
       ),
     );
   }
 
   mount(): void {
     document.title = 'Admin · Weft';
+    this.newKey.hidden = true;
     void this.load();
+    void this.loadInvites();
   }
 
   unmount(): void {}
@@ -103,6 +120,105 @@ export class AdminView {
     }
     this.render();
   }
+
+  // ---------- invite keys ----------
+
+  private async loadInvites(): Promise<void> {
+    try {
+      this.invites = await api.listInvites();
+      showError(this.inviteError, null);
+    } catch (e) {
+      showError(this.inviteError, errorMessage(e));
+    }
+    this.renderInvites();
+  }
+
+  private inviteForm(): HTMLElement {
+    const label = h('input', { class: 'input', type: 'text', name: 'invite-label', placeholder: 'Label (optional), e.g. Family', 'aria-label': 'Label', maxlength: '80', autocomplete: 'off', enterkeyhint: 'done' });
+    const submit = h('button', { class: 'btn btn--primary', type: 'submit' }, icon('plus'), 'Create key');
+    const form = h('form', { class: 'inline-form', novalidate: true }, label, submit);
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      void busy(submit, async () => {
+        try {
+          const { invite, key } = await api.createInvite(label.value.trim());
+          this.invites.unshift(invite);
+          showError(this.inviteError, null);
+          this.renderInvites();
+          this.showKey(invite, key);
+          form.reset();
+        } catch (ex) {
+          showError(this.inviteError, errorMessage(ex));
+        }
+      });
+    });
+    return form;
+  }
+
+  /** The one and only time the key is shown. */
+  private showKey(invite: Invite, key: string): void {
+    const link = inviteUrl(key);
+    const share = typeof navigator.share === 'function'
+      ? h('button', { class: 'btn btn--outline', type: 'button', onclick: () => void navigator.share({ title: 'Join me on Weft', text: 'Here’s an invite to my Weft:', url: link }).catch(() => undefined) }, icon('share'), 'Share')
+      : null;
+    this.newKey.replaceChildren(
+      h('div', { class: 'new-key__head' }, h('strong', null, invite.label ? `Key for ${invite.label}` : 'New invite key'), h('span', null, 'Copy it now. It isn’t shown again.')),
+      h('code', { class: 'new-key__value' }, key),
+      h(
+        'div',
+        { class: 'new-key__actions' },
+        h('button', { class: 'btn btn--primary', type: 'button', onclick: () => void copy(link, 'Invite link') }, icon('link'), 'Copy invite link'),
+        h('button', { class: 'btn btn--outline', type: 'button', onclick: () => void copy(key, 'Key') }, icon('copy'), 'Copy key'),
+        share,
+      ),
+    );
+    this.newKey.hidden = false;
+  }
+
+  private renderInvites(): void {
+    this.inviteList.replaceChildren(
+      ...this.invites.map((inv) => {
+        const revoke = h('button', { class: 'btn btn--quiet-danger', type: 'button', 'aria-label': `Revoke ${inv.label || 'key'}` }, 'Revoke');
+        revoke.addEventListener('click', () => void this.revoke(inv));
+        const uses = `${inv.uses} use${inv.uses === 1 ? '' : 's'}`;
+        const last = inv.last_used_at ? `last used ${relativeTime(inv.last_used_at)}` : 'never used';
+        return h(
+          'li',
+          { class: 'invite-row' },
+          h('span', { class: 'invite-row__icon', 'aria-hidden': 'true' }, icon('key')),
+          h(
+            'div',
+            { class: 'user-row__main' },
+            h('div', { class: 'user-row__name' }, h('strong', null, inv.label || 'Invite key')),
+            h('div', { class: 'user-row__meta' }, `${uses} · ${last} · made ${relativeTime(inv.created_at)}`),
+          ),
+          revoke,
+        );
+      }),
+    );
+    if (!this.invites.length) this.inviteList.append(h('li', { class: 'users__empty' }, 'No invite keys yet.'));
+  }
+
+  private async revoke(inv: Invite): Promise<void> {
+    const ok = await confirmDialog({
+      title: `Revoke ${inv.label ? `“${inv.label}”` : 'this key'}?`,
+      body: 'Nobody new can join with it. Accounts already made with it keep working.',
+      confirm: 'Revoke key',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.deleteInvite(inv.id);
+      this.invites = this.invites.filter((x) => x.id !== inv.id);
+      showError(this.inviteError, null);
+      this.renderInvites();
+      toast('Key revoked', { icon: 'check' });
+    } catch (e) {
+      showError(this.inviteError, errorMessage(e));
+    }
+  }
+
+  // ---------- people ----------
 
   private createForm(): HTMLElement {
     const username = h('input', { class: 'input', type: 'text', name: 'new-username', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', required: true, minlength: '3', maxlength: '32' });

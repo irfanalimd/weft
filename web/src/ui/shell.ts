@@ -6,7 +6,7 @@ import { clearLocalNotes } from '../sync/index';
 import { changePasswordDialog } from './account';
 import { AdminView } from './admin';
 import { App, type SessionOpener } from './app';
-import { setupPage, signInPage } from './auth';
+import { joinPage, setupPage, signInPage } from './auth';
 import { h } from './dom';
 import type { Host } from './host';
 import { confirmDialog } from './modal';
@@ -120,6 +120,14 @@ export class Shell implements Host {
       case 'setup':
         if (!this.setupRequired) return this.navigate('/', { replace: true });
         return this.showPage(setupPage({ onDone: (u) => this.signedIn(u) }));
+      case 'join':
+        if (this.me) {
+          // Already signed in: drop the key from the URL and go to the Wall.
+          if (location.hash) toast(`You're signed in as ${this.me.username}`, { icon: 'user' });
+          return this.navigate('/', { replace: true });
+        }
+        document.title = 'Join · Weft';
+        return this.showPage(joinPage({ onJoined: (u) => this.signedIn(u), onSignIn: () => this.navigate('/') }));
       case 'home':
         return this.me ? this.showWall() : this.showSignIn();
       case 'admin':
@@ -185,6 +193,7 @@ export class Shell implements Host {
         notice: this.notice,
         onSignedIn: (u) => this.signedIn(u),
         onTempDoc: () => this.newTempDoc(),
+        onJoin: () => this.navigate('/join'),
       }),
     );
   }
@@ -230,7 +239,8 @@ export class Shell implements Host {
     this.notice = null;
     this.setupRequired = false;
     this.setUser(u);
-    if (parseRoute(location.pathname).kind === 'setup') this.navigate('/', { replace: true });
+    const kind = parseRoute(location.pathname).kind;
+    if (kind === 'setup' || kind === 'join') this.navigate('/', { replace: true });
     else this.render();
     toast(`Welcome, ${u.username}`, { icon: 'user' });
   }
@@ -262,6 +272,8 @@ export class Shell implements Host {
     store?.wipe();
     this.store = null;
     await clearLocalNotes();
+    // Images the service worker kept for offline use are private too.
+    await window.caches?.delete('weft-files').catch(() => false);
     this.notice = null;
     this.setUser(null);
     this.navigate('/', { replace: true });

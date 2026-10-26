@@ -102,6 +102,9 @@ export function buildCommands(app: App): PaletteItem[] {
   if (app.canSaveToWall) {
     items.unshift({ id: 'save-wall', label: 'Save to my wall', group: 'Document', icon: 'bookmark', keywords: 'copy keep private note', run: () => app.saveToWallCommand() });
   }
+  if (hasDoc && note) {
+    items.push({ id: 'add-image', label: 'Add image…', group: 'Document', icon: 'image', keywords: 'photo picture camera upload paste', run: () => app.pickImage() });
+  }
   if (hasDoc) {
     items.push({ id: 'copy-link', label: 'Copy link', group: 'Document', icon: 'link', keywords: 'share url', run: () => void app.copyLink() });
     if (!note) items.push({ id: 'share', label: 'Share…', group: 'Document', icon: 'share', keywords: 'qr code phone', run: () => app.openShare() });

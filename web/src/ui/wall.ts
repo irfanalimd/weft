@@ -1,13 +1,13 @@
 // The Wall: your notes as a masonry grid of cards, with search, filters and quick actions.
 // Paints from the local cache first, then refreshes from the server.
 
-import { errorMessage, NOTE_COLORS, type Note, type NoteColor, type NoteFilter } from '../api';
+import { errorMessage, NOTE_COLORS, setFileSrc, type Note, type NoteColor, type NoteFilter } from '../api';
 import { warmUp } from '../sync/index';
 import { openAccountMenu } from './account';
 import { accountCommands, byGroup, noteItems, themeItem } from './commands';
 import { h, isModKey, relativeTime, shortcut } from './dom';
 import type { Host } from './host';
-import { icon, logoSvg } from './icons';
+import { icon } from './icons';
 import { openMenu, type MenuItem } from './modal';
 import { cardPreview, type NotesStore } from './notes';
 import type { Palette } from './palette';
@@ -29,10 +29,10 @@ export const COLOR_NAMES: Record<NoteColor, string> = {
   gray: 'Gray',
 };
 
-const FILTERS: { key: NoteFilter; label: string }[] = [
-  { key: 'all', label: 'All' },
-  { key: 'pinned', label: 'Pinned' },
-  { key: 'archived', label: 'Archived' },
+const FILTERS: { key: NoteFilter; title: string; label: string; icon: 'wall' | 'pin' | 'archive' }[] = [
+  { key: 'all', title: 'Notes', label: 'All notes', icon: 'wall' },
+  { key: 'pinned', title: 'Pinned', label: 'Pinned', icon: 'pin' },
+  { key: 'archived', title: 'Archived', label: 'Archived', icon: 'archive' },
 ];
 
 const GAP = 12;
@@ -103,7 +103,8 @@ export class WallView {
   private emptyEl = h('div', { class: 'wall-empty', hidden: true });
   private searchInput: HTMLInputElement;
   private clearBtn: HTMLButtonElement;
-  private chips: HTMLButtonElement[] = [];
+  private titleBtn: HTMLButtonElement;
+  private titleText = h('span', null, 'Notes');
   private offlineEl = h('span', { class: 'wall-offline', hidden: true, 'data-tip': 'Showing notes saved on this device' }, icon('wifiOff'), h('span', null, 'Offline'));
   private avatarBtn: HTMLButtonElement;
   private unsub: (() => void) | null = null;
@@ -124,14 +125,14 @@ export class WallView {
     private store: NotesStore,
     private palette: Palette,
   ) {
-    const brand = h('a', { class: 'brand wall-brand', href: '/', 'aria-label': 'Weft' });
-    brand.innerHTML = logoSvg;
-    brand.append(h('span', { class: 'wall-brand__name' }, 'Weft'));
-    brand.addEventListener('click', (e) => {
-      e.preventDefault();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    });
-
+    // The title doubles as the filter: Notes / Pinned / Archived, one quiet menu instead of a row of chips.
+    this.titleBtn = h(
+      'button',
+      { class: 'wall-title', type: 'button', 'aria-haspopup': 'menu', 'aria-label': 'Show: all notes' },
+      this.titleText,
+      icon('chevronDown', 'icon wall-title__chev'),
+    );
+    this.titleBtn.addEventListener('click', () => this.openFilters());
     this.searchInput = h('input', {
       class: 'search__input',
       type: 'search',
@@ -176,33 +177,23 @@ export class WallView {
       icon('command'),
     );
 
-    const chipRow = h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' });
-    for (const f of FILTERS) {
-      const b = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(f.key === this.filter), 'data-filter': f.key }, f.label);
-      b.addEventListener('click', () => this.setFilter(f.key));
-      this.chips.push(b);
-      chipRow.append(b);
-    }
-    chipRow.append(this.offlineEl);
-
     const top = h(
       'header',
       { class: 'wall-top' },
-      h('div', { class: 'wall-bar' }, brand, search, paletteBtn, this.avatarBtn),
-      chipRow,
+      h('div', { class: 'wall-bar' }, this.titleBtn, search, h('div', { class: 'wall-bar__end' }, this.offlineEl, paletteBtn, this.avatarBtn)),
     );
 
     const composer = h(
       'button',
       { class: 'composer', type: 'button', 'aria-label': 'Take a note' },
+      icon('plus', 'icon composer__icon'),
       h('span', { class: 'composer__text' }, 'Take a note…'),
       h('span', { class: 'kbd composer__kbd', 'aria-hidden': 'true' }, 'N'),
-      icon('plus', 'icon composer__icon'),
     );
     composer.addEventListener('click', () => host.newNote());
 
     this.othersHeading = h('h2', { class: 'wall-heading' }, 'Others');
-    this.pinnedSection = h('section', { class: 'wall-section', 'aria-label': 'Pinned notes' }, h('h2', { class: 'wall-heading' }, icon('pin'), 'Pinned'), this.pinned.el);
+    this.pinnedSection = h('section', { class: 'wall-section', 'aria-label': 'Pinned notes' }, h('h2', { class: 'wall-heading' }, 'Pinned'), this.pinned.el);
     this.othersSection = h('section', { class: 'wall-section', 'aria-label': 'Notes' }, this.othersHeading, this.others.el);
 
     const main = h('main', { class: 'wall-main', id: 'main' }, composer, this.pinnedSection, this.othersSection, this.emptyEl);
@@ -258,10 +249,24 @@ export class WallView {
   private setFilter(f: NoteFilter): void {
     if (f === this.filter) return;
     this.filter = f;
-    for (const c of this.chips) c.setAttribute('aria-pressed', String(c.dataset.filter === f));
+    const def = FILTERS.find((x) => x.key === f)!;
+    this.titleText.textContent = def.title;
+    this.titleBtn.setAttribute('aria-label', `Show: ${def.label.toLowerCase()}`);
+    document.title = f === 'all' ? 'Weft' : `${def.title} · Weft`;
     this.results = null;
     this.render();
     this.refresh(true);
+  }
+
+  private openFilters(): void {
+    this.titleBtn.setAttribute('aria-expanded', 'true');
+    openMenu({
+      anchor: this.titleBtn,
+      align: 'start',
+      label: 'Show',
+      items: FILTERS.map((f) => ({ label: f.label, icon: f.icon, checked: f.key === this.filter, run: () => this.setFilter(f.key) })),
+      onClose: () => this.titleBtn.setAttribute('aria-expanded', 'false'),
+    });
   }
 
   private setQuery(q: string): void {
@@ -359,20 +364,31 @@ export class WallView {
 
   private card(n: Note): HTMLElement {
     const preview = cardPreview(n);
-    const sig = [n.title, preview, n.color, n.pinned, n.archived, this.store.isPending(n.id)].join('\u0000');
+    const sig = [n.title, preview, n.color, n.pinned, n.archived, n.image, this.store.isPending(n.id)].join('\u0000');
     const hit = this.cards.get(n.id);
     if (hit && hit.sig === sig) {
       hit.time.textContent = relativeTime(n.updated_at);
       return hit.el;
     }
-    const label = n.title || preview.split('\n', 1)[0] || 'Empty note';
+    const label = n.title || preview.split('\n', 1)[0] || (n.image ? 'Image' : 'Empty note');
+    let cover: HTMLElement | null = null;
+    if (n.image) {
+      const img = h('img', { class: 'card__img', alt: '', loading: 'lazy', decoding: 'async', draggable: 'false' });
+      cover = h('div', { class: 'card__cover' }, img);
+      const c = cover;
+      img.addEventListener('load', () => c.classList.add('is-loaded'), { once: true });
+      // Not cached and offline (or gone): drop the cover rather than show a broken image.
+      img.addEventListener('error', () => c.remove(), { once: true });
+      setFileSrc(img, n.image);
+    }
     const time = h('time', { class: 'card__time', datetime: new Date(n.updated_at).toISOString() }, relativeTime(n.updated_at));
     const action = (name: string, ic: Parameters<typeof icon>[0], tip: string) =>
       h('button', { class: 'card__action', type: 'button', 'data-action': name, 'aria-label': tip, 'data-tip': tip }, icon(ic));
     const el = h(
       'article',
-      { class: 'card', 'data-color': n.color, 'data-id': n.id },
+      { class: `card${cover ? ' has-cover' : ''}`, 'data-color': n.color, 'data-id': n.id },
       h('a', { class: 'card__link', href: notePath(n.id), 'aria-label': label, draggable: 'false' }),
+      cover,
       h(
         'button',
         {
@@ -386,7 +402,7 @@ export class WallView {
       ),
       n.title ? h('h3', { class: 'card__title' }, n.title) : null,
       preview ? h('p', { class: `card__preview${n.title ? '' : ' is-lead'}` }, preview) : null,
-      !n.title && !preview ? h('p', { class: 'card__empty' }, 'Empty note') : null,
+      !n.title && !preview && !cover ? h('p', { class: 'card__empty' }, 'Empty note') : null,
       h(
         'div',
         { class: 'card__foot' },

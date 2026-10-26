@@ -28,7 +28,30 @@ export interface Note {
   archived: boolean;
   created_at: number;
   updated_at: number;
+  /** URL of the first uploaded image in the note (`/api/files/<sha256>`), shown as the card cover. */
+  image: string | null;
 }
+
+export interface Invite {
+  id: number;
+  label: string;
+  uses: number;
+  created_at: number;
+  last_used_at: number | null;
+}
+
+export interface UploadedFile {
+  id: string;
+  url: string;
+  type: string;
+  size: number;
+}
+
+/** Image types the server accepts for `POST /api/files`. */
+export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
+export type ImageType = (typeof IMAGE_TYPES)[number];
+/** Our own uploaded files: `/api/files/<64 hex>`. */
+export const FILE_URL = /^\/api\/files\/[0-9a-f]{64}$/;
 
 export interface AuthStatus {
   setup_required: boolean;
@@ -89,6 +112,8 @@ function fallbackMessage(status: number): string {
       return 'That already exists.';
     case 413:
       return "That's too large.";
+    case 415:
+      return "That file type isn't supported.";
     case 429:
       return 'Too many attempts.';
     default:
@@ -117,12 +142,17 @@ interface Opts {
   keepalive?: boolean;
   /** Don't trigger the global sign-out on 401 (e.g. a wrong current password). */
   quiet401?: boolean;
+  /** Send raw bytes with this content type instead of JSON (file uploads). */
+  raw?: { body: Blob; type: string };
 }
 
 async function call<T>(method: string, path: string, opts: Opts = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: opts.text ? 'text/plain, text/markdown' : 'application/json' };
   const init: RequestInit = { method, credentials: 'same-origin', headers, cache: 'no-store', keepalive: opts.keepalive };
-  if (method !== 'GET') {
+  if (opts.raw) {
+    headers['Content-Type'] = opts.raw.type;
+    init.body = opts.raw.body;
+  } else if (method !== 'GET') {
     headers['Content-Type'] = 'application/json';
     init.body = opts.body !== undefined ? JSON.stringify(opts.body) : '{}';
   }
@@ -183,6 +213,18 @@ export function normalizeNote(n: Partial<Note> & { id: string }): Note {
     archived: n.archived === true,
     created_at: num(n.created_at),
     updated_at: num(n.updated_at),
+    // Older cached Wall entries (and older servers) have no `image`.
+    image: typeof n.image === 'string' && FILE_URL.test(n.image) ? n.image : null,
+  };
+}
+
+function normalizeInvite(i: Partial<Invite>): Invite {
+  return {
+    id: num(i.id),
+    label: str(i.label, 80),
+    uses: num(i.uses),
+    created_at: num(i.created_at),
+    last_used_at: typeof i.last_used_at === 'number' ? i.last_used_at : null,
   };
 }
 
@@ -210,6 +252,8 @@ export const api = {
     normalizeUser((await call<{ user: User }>('POST', '/api/auth/setup', { body: { token, username, password }, quiet401: true })).user),
   login: async (username: string, password: string): Promise<User> =>
     normalizeUser((await call<{ user: User }>('POST', '/api/auth/login', { body: { username, password }, quiet401: true })).user),
+  join: async (key: string, username: string, password: string): Promise<User> =>
+    normalizeUser((await call<{ user: User }>('POST', '/api/auth/join', { body: { key, username, password }, quiet401: true })).user),
   logout: (): Promise<void> => call('POST', '/api/auth/logout', { quiet401: true }),
   changePassword: (current: string, next: string): Promise<void> =>
     call('POST', '/api/me/password', { body: { current, new: next }, quiet401: true }),
@@ -236,7 +280,40 @@ export const api = {
   patchUser: async (id: number, patch: UserPatch): Promise<AdminUser> =>
     normalizeUser(await call<AdminUser>('PATCH', `/api/admin/users/${id}`, { body: patch })),
   deleteUser: (id: number): Promise<void> => call('DELETE', `/api/admin/users/${id}`),
+
+  listInvites: async (): Promise<Invite[]> => {
+    const list = await call<Invite[]>('GET', '/api/admin/invites');
+    return Array.isArray(list) ? list.map(normalizeInvite) : [];
+  },
+  createInvite: async (label: string): Promise<{ invite: Invite; key: string }> => {
+    const r = await call<{ invite: Invite; key: string }>('POST', '/api/admin/invites', { body: label ? { label } : {} });
+    return { invite: normalizeInvite(r.invite), key: str(r.key, 200) };
+  },
+  deleteInvite: (id: number): Promise<void> => call('DELETE', `/api/admin/invites/${id}`),
+
+  /** Upload image bytes (already downsized). Returns the file's same-origin URL. */
+  uploadFile: async (body: Blob, type: ImageType): Promise<UploadedFile> => {
+    const r = await call<UploadedFile>('POST', '/api/files', { raw: { body, type } });
+    if (!r || typeof r.url !== 'string' || !FILE_URL.test(r.url)) throw new ApiError(500, 'The server returned an unexpected upload response.');
+    return r;
+  },
 };
+
+/**
+ * Point an <img> at one of our files. Normally that's just the URL (the session cookie goes along);
+ * in ?mock mode the bytes live in the browser, so we resolve to a data: URL.
+ */
+export function setFileSrc(img: HTMLImageElement, url: string): void {
+  if (!mockHandler) {
+    img.src = url;
+    return;
+  }
+  void import('./dev/mockApi').then((m) => {
+    const src = m.fileDataUrl(url);
+    if (src) img.src = src;
+    else img.dispatchEvent(new Event('error'));
+  });
+}
 
 /** Client-side validation that mirrors the server's rules, for inline errors before a round trip. */
 export function checkUsername(u: string): string | null {

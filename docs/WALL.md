@@ -123,6 +123,66 @@ Usernames match `^[a-zA-Z0-9_.-]{3,32}$`.
 - [ ] **W3 Deploy**: EnvironmentFile with the bootstrap token, `WEFT_ANONYMOUS_DOCS` decision, first-admin setup, backups include `weft.db` (use `sqlite3 .backup`, not tar of a live WAL)
 - [x] **W4 Security review**: an independent pass over the auth/session/CSRF/IDOR code paths (see `docs/SECURITY-REVIEW-W4.md`)
 
+## W5: invite keys, images, notes export, calmer UI
+
+### Invite keys ("master keys")
+An admin creates a reusable **invite key** and gives it to people they trust. Anyone with the key can create their own
+(regular, non-admin) account at `/join`. Keys are reusable until the admin revokes them; revoking doesn't affect accounts already made.
+
+- Key format: `weft_` + 24 base58 chars (~140 bits). Only `SHA-256(key)` is stored; the key is shown **once**, at creation.
+- Share link: `https://<host>/join#k=<key>`. It's a fragment, so the key never reaches server logs. `/join` reads it and prefills the field.
+- `POST /api/auth/join` uses the same per-IP throttle as login (5 failures/min). A bad key gets a generic `403 { error: "That invite key isn't valid" }`.
+
+```sql
+CREATE TABLE invites (
+  id INTEGER PRIMARY KEY, key_hash BLOB NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '',
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL, created_at INTEGER NOT NULL,
+  uses INTEGER NOT NULL DEFAULT 0, last_used_at INTEGER);
+```
+
+| Method & path | Body | Response |
+|---|---|---|
+| `POST /api/auth/join` | `{ key, username, password }` | `201 { user }` + session cookie · `403` bad key · `409` username taken · `400` · `429` |
+| `GET /api/admin/invites` | | `Invite[]` (newest first) |
+| `POST /api/admin/invites` | `{ label? }` | `201 { invite: Invite, key: string }` (the only time the key is returned) |
+| `DELETE /api/admin/invites/:id` | | `204` (revoked = deleted) |
+
+```ts
+type Invite = { id: number; label: string; uses: number; created_at: number; last_used_at: number | null };
+```
+
+### Images
+Paste, drop or pick an image in a note. It's uploaded and inserted as Markdown `![](/api/files/<sha256hex>)`, and shown inline in the editor.
+
+- `POST /api/files`: the body is the raw bytes with `Content-Type: image/png | image/jpeg | image/webp | image/gif`.
+  This is the one state-changing endpoint that isn't JSON. It still requires the session and a matching Origin (always, not only with a cookie).
+  An `image/*` content type forces a CORS preflight, so cross-site forms can't post here.
+  - The server checks the magic bytes match one of those four types. SVG and everything else get `415`.
+  - Max 10 MiB per file (`WEFT_LIMIT_FILE_BYTES`), else `413`. Per-user total 1 GiB (`WEFT_LIMIT_USER_FILES_BYTES`), else `413 { error: "Storage full" }`.
+  - Response: `201 { id: "<sha256hex>", url: "/api/files/<sha256hex>", type, size }`. Uploading the same bytes again is idempotent (`201`, same id).
+- `GET /api/files/:id`: **owner only** (`404` for anyone else; `401` when signed out). Sent with the stored `Content-Type`, `X-Content-Type-Options: nosniff`,
+  `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, max-age=31536000, immutable`.
+- Storage: `$WEFT_DATA_DIR/files/<sha256hex>` (content-addressed). Deleting a user removes their rows, and a blob is deleted once nobody references it.
+  ```sql
+  CREATE TABLE files (owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, hash TEXT NOT NULL,
+    mime TEXT NOT NULL, size INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (owner_id, hash));
+  ```
+- **The client downsizes before upload**: max 2048 px on the long side, re-encoded as WebP (q≈0.85), or JPEG if WebP encoding isn't supported. GIFs upload as-is.
+  Uploading needs a connection. Offline, show a toast ("Images need a connection") and insert nothing.
+- `Note` gains **`image: string | null`**: the URL of the first `/api/files/<64 hex>` image in the text, refreshed with title/preview. The Wall card shows it as a cover.
+- The images aren't part of the CRDT; the note text only holds the link. Backups include `files/`.
+
+### Notes export (for the git backup)
+`weft-server export-notes --data-dir <dir> --user <username> --out <empty dir>` writes that user's notes as plain Markdown:
+
+- `<out>/<slug>--<first 6 chars of id>.md` for each note; archived notes go in `<out>/archive/`. `slug` is the lower-cased title with ASCII letters, digits and `-` only, max 60 chars, or `untitled`.
+- Each file starts with YAML front matter (`id`, `title`, `created`, `updated` as ISO-8601 UTC, `pinned`, `color`), then the text.
+- Referenced images are copied to `<out>/files/<hash>.<ext>`, and `/api/files/<hash>` links are rewritten to relative paths (`files/…` or `../files/…`), so the Markdown renders on GitHub.
+- It reads the DB read-only and doesn't need the server to be stopped (the logs are append-only, and a torn tail is ignored).
+
+### Calmer UI
+Fewer borders and buttons, one accent color, lots of whitespace, and content first. Links in notes are clickable. On the Wall, the image is the card's cover.
+
 ## Next ideas (Tephra-inspired and beyond)
 
 - **Quick capture:** personal API tokens (scoped and revocable, like Tephra's vault tokens), so an iOS Shortcut or Android share sheet can

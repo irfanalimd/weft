@@ -101,6 +101,9 @@ const codeOnly = lineDeco('cm-md-codeblock cm-md-codeblock-first cm-md-codeblock
 const hrLine = lineDeco('cm-md-hr');
 const inlineCode = markDeco('cm-md-inline-code');
 const listMark = markDeco('cm-md-list-mark');
+const imageSrc = markDeco('cm-md-image-src');
+const imageHidden = Decoration.replace({});
+const imageLine = lineDeco('cm-md-image-line');
 const taskDone = markDeco('cm-md-task-done');
 const taskBox = [false, true].map((checked) => Decoration.replace({ widget: new TaskWidget(checked) }));
 
@@ -148,6 +151,22 @@ function build(view: EditorView): DecorationSet {
           case 'InlineCode':
             pending.push({ from: node.from, to: node.to, deco: inlineCode, line: false });
             return false;
+          case 'Image': {
+            // Our uploads show as a picture below the line; keep their long source quiet.
+            const url = node.node.getChild('URL');
+            if (url && state.sliceDoc(url.from, url.from + 11) === '/api/files/') {
+              // Away from the cursor, the picture below stands in for its source; on the cursor's line it shows (to edit or delete).
+              const line = state.doc.lineAt(node.from);
+              const head = state.selection.main.head;
+              const onLine = head >= line.from && head <= line.to && view.hasFocus;
+              if (onLine) pending.push({ from: node.from, to: node.to, deco: imageSrc, line: false });
+              else {
+                pending.push({ from: node.from, to: node.to, deco: imageHidden, line: false });
+                if (line.text.trim() === state.sliceDoc(node.from, node.to)) pending.push({ from: line.from, to: line.from, deco: imageLine, line: true });
+              }
+            }
+            break;
+          }
           case 'ListMark':
             pending.push({ from: node.from, to: node.to, deco: listMark, line: false });
             break;
@@ -187,7 +206,7 @@ const livePreview = ViewPlugin.fromClass(
       this.decorations = build(view);
     }
     update(u: ViewUpdate) {
-      if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) {
+      if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) {
         this.decorations = build(u.view);
       }
     }
@@ -214,10 +233,10 @@ const livePreview = ViewPlugin.fromClass(
         if ((e.metaKey || e.ctrlKey) && e.button === 0) {
           const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
           if (pos === null) return false;
-          const url = linkAt(view.state, pos);
-          if (url) {
+          const link = linkAt(view.state, pos);
+          if (link) {
             e.preventDefault();
-            window.open(url, '_blank', 'noopener,noreferrer');
+            openUrl(link.url);
             return true;
           }
         }
@@ -227,22 +246,129 @@ const livePreview = ViewPlugin.fromClass(
   },
 );
 
-function linkAt(state: EditorState, pos: number): string | null {
+// ---------- Links ----------
+
+interface LinkRange {
+  from: number;
+  to: number;
+  url: string;
+}
+
+/** The link (Markdown link, autolink or bare URL) around `pos`, if it points somewhere we may open. */
+export function linkAt(state: EditorState, pos: number): LinkRange | null {
   for (let n: ReturnType<typeof syntaxTree>['topNode'] | null = syntaxTree(state).resolveInner(pos, 1); n; n = n.parent) {
-    if (n.name === 'URL') return normalizeUrl(state.sliceDoc(n.from, n.to));
+    if (n.name === 'Image') return null;
     if (n.name === 'Link' || n.name === 'Autolink') {
       const url = n.getChild('URL');
-      return url ? normalizeUrl(state.sliceDoc(url.from, url.to)) : null;
+      const safe = url ? safeUrl(state.sliceDoc(url.from, url.to)) : null;
+      return safe ? { from: n.from, to: n.to, url: safe } : null;
+    }
+    if (n.name === 'URL' && n.parent?.name !== 'Link' && n.parent?.name !== 'Autolink' && n.parent?.name !== 'Image') {
+      const safe = safeUrl(state.sliceDoc(n.from, n.to));
+      return safe ? { from: n.from, to: n.to, url: safe } : null;
     }
   }
   return null;
 }
 
-function normalizeUrl(u: string): string | null {
-  if (/^\s*(javascript|vbscript|data):/i.test(u)) return null;
-  if (/^www\./i.test(u)) return `https://${u}`;
-  return u;
+/** Only web and mail links open from a note; `www.` gets https. Everything else (javascript:, data:, file:…) is refused. */
+export function safeUrl(raw: string): string | null {
+  const u = raw.trim().replace(/^<|>$/g, '');
+  const withScheme = /^www\./i.test(u) ? `https://${u}` : u;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') return parsed.href;
+  } catch {
+    /* not a URL */
+  }
+  return null;
 }
+
+function openUrl(url: string): void {
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+/** A small ↗ after the link the cursor is in: one tap opens it, on phones and desktops alike. */
+class OpenLinkWidget extends WidgetType {
+  constructor(readonly url: string) {
+    super();
+  }
+  eq(other: OpenLinkWidget) {
+    return other.url === this.url;
+  }
+  toDOM() {
+    const a = document.createElement('a');
+    a.className = 'cm-link-open';
+    a.href = this.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.setAttribute('contenteditable', 'false');
+    a.setAttribute('aria-label', `Open ${this.url}`);
+    a.title = 'Open link';
+    a.textContent = '↗';
+    // Keep the caret where it is; open in a new tab ourselves (links inside contenteditable don't navigate).
+    a.addEventListener('mousedown', (e) => e.preventDefault());
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      openUrl(this.url);
+    });
+    return a;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+const linkAffordance = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet = Decoration.none;
+    /** Where a touch began, and whether the editor was already focused (i.e. the keyboard was up). */
+    private touch: { x: number; y: number; t: number; focused: boolean } | null = null;
+    private readonly onTouchStart = (e: TouchEvent) => {
+      const t = e.touches[0];
+      this.touch = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, t: Date.now(), focused: this.view.hasFocus } : null;
+    };
+    private readonly onTouchEnd = (e: TouchEvent) => {
+      const start = this.touch;
+      this.touch = null;
+      const t = e.changedTouches[0];
+      if (!start || start.focused || !t || Date.now() - start.t > 500 || Math.hypot(t.clientX - start.x, t.clientY - start.y) > 10) return;
+      // Reading (keyboard down): a tap on a link opens it, like Notes. While editing, a tap places the caret.
+      const pos = this.view.posAtCoords({ x: t.clientX, y: t.clientY });
+      const link = pos === null ? null : linkAt(this.view.state, pos);
+      if (!link) return;
+      e.preventDefault();
+      openUrl(link.url);
+    };
+
+    constructor(private view: EditorView) {
+      view.contentDOM.addEventListener('touchstart', this.onTouchStart, { passive: true });
+      view.contentDOM.addEventListener('touchend', this.onTouchEnd, { passive: false });
+      this.decorations = this.build();
+    }
+
+    update(u: ViewUpdate) {
+      if (u.docChanged || u.selectionSet || u.focusChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) {
+        this.decorations = this.build();
+      }
+    }
+
+    build(): DecorationSet {
+      const { state } = this.view;
+      const sel = state.selection.main;
+      if (!sel.empty || !this.view.hasFocus || state.readOnly) return Decoration.none;
+      const link = linkAt(state, sel.head) ?? (sel.head > 0 ? linkAt(state, sel.head - 1) : null);
+      if (!link || sel.head < link.from || sel.head > link.to) return Decoration.none;
+      return Decoration.set([Decoration.widget({ widget: new OpenLinkWidget(link.url), side: 1 }).range(link.to)]);
+    }
+
+    destroy() {
+      this.view.contentDOM.removeEventListener('touchstart', this.onTouchStart);
+      this.view.contentDOM.removeEventListener('touchend', this.onTouchEnd);
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
 
 // GFM Markdown with lazily loaded code-block languages. This mirrors lang-markdown's `markdown()`
 // minus its HTML-in-Markdown support, which would pull ~100 KB of HTML/CSS/JS grammars into the
@@ -268,7 +394,7 @@ function weftMarkdown(): LanguageSupport {
 
 /** Markdown language + live styling. Shared by the main editor and the read-only history preview. */
 export function markdownStyling(): Extension {
-  return [weftMarkdown(), syntaxHighlighting(highlight), livePreview];
+  return [weftMarkdown(), syntaxHighlighting(highlight), livePreview, linkAffordance];
 }
 
 export const taskKeymap = keymap.of([{ key: 'Mod-Enter', run: toggleTaskCommand }]);

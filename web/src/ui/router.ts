@@ -1,6 +1,7 @@
 // Routes:
 //   /            the Wall (signed in) or the sign-in page
 //   /setup       first-run admin setup        /admin   user management (admins)
+//   /join        create an account with an invite key (`/join#k=<key>` prefills it)
 //   /new         create a note and open it (PWA shortcut)
 //   /n/<id>      a private note (16-char base58 id)
 //   /d/<slug>    an anonymous doc (ids match the server's ^[A-Za-z0-9_-]{1,64}$); /d alone starts a fresh one
@@ -12,6 +13,7 @@ const NOTE_ID = /^[1-9A-HJ-NP-Za-km-z]{16}$/;
 export type Route =
   | { kind: 'home' }
   | { kind: 'setup' }
+  | { kind: 'join' }
   | { kind: 'admin' }
   | { kind: 'new-note' }
   | { kind: 'note'; id: string }
@@ -48,6 +50,7 @@ export function parseRoute(pathname: string): Route {
   const path = pathname.replace(/\/+$/, '') || '/';
   if (path === '/') return { kind: 'home' };
   if (path === '/setup') return { kind: 'setup' };
+  if (path === '/join') return { kind: 'join' };
   if (path === '/admin') return { kind: 'admin' };
   if (path === '/new') return { kind: 'new-note' };
   if (path === '/d') return { kind: 'new-doc' };
@@ -70,6 +73,10 @@ export function docPath(id: string): string {
 
 export function notePath(id: string): string {
   return withFlags(`/n/${id}`);
+}
+
+export function inviteUrl(key: string): string {
+  return `${location.origin}/join#k=${encodeURIComponent(key)}`;
 }
 
 export function docUrl(id: string): string {

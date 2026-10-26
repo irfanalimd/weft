@@ -13,7 +13,7 @@
   --note-pink: #d6409f;
   --note-gray: #8b8d98;
   --card-bg: var(--bg-elev);
-  --fab-size: 58px;
+  --fab-size: 56px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -122,26 +122,31 @@
 .input {
   width: 100%;
   min-width: 0;
-  height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--border-strong);
+  height: 46px;
+  padding: 0 14px;
+  border: 1px solid transparent;
   border-radius: var(--radius-m);
-  background: var(--bg);
+  background: var(--bg-sunken);
   color: var(--text);
   font-size: 16px; /* no iOS zoom */
-  transition: border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
+  transition: border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease), background-color var(--dur-1) var(--ease);
   -webkit-appearance: none;
   appearance: none;
 }
 
+.input::placeholder {
+  color: var(--text-3);
+}
+
 .input:hover {
-  border-color: color-mix(in srgb, var(--text) 28%, transparent);
+  background: color-mix(in srgb, var(--bg-sunken) 80%, var(--text) 4%);
 }
 
 .input:focus,
 .input:focus-visible {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: var(--bg-elev);
+  box-shadow: 0 0 0 4px var(--accent-soft);
   border-radius: var(--radius-m);
 }
 
@@ -170,7 +175,7 @@
 .field__label {
   color: var(--text-2);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 550;
 }
 
 .field__row {
@@ -198,11 +203,12 @@
 }
 
 .field__buttons .btn {
-  height: 44px;
+  height: 46px;
 }
 
 .field__buttons .btn--icon {
-  width: 44px;
+  width: 46px;
+  border-radius: var(--radius-m);
 }
 
 /* "Show" toggle sits inside the password input */
@@ -242,8 +248,8 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #d6409f));
-  color: #fff;
+  background: var(--accent-soft);
+  color: var(--accent);
   font: 650 12.5px/1 var(--font-ui);
   letter-spacing: 0.02em;
   flex: none;
@@ -267,10 +273,6 @@ button.account-btn:focus-visible {
   cursor: default;
 }
 
-:root[data-theme='dark'] .account-btn,
-:root:not([data-theme='light']) .account-btn {
-  color: #fff;
-}
 
 /* ---------- Wall ---------- */
 
@@ -283,43 +285,68 @@ button.account-btn:focus-visible {
   position: sticky;
   top: 0;
   z-index: 30;
-  padding: calc(env(safe-area-inset-top) + 10px) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
-  background: color-mix(in srgb, var(--bg) 86%, transparent);
-  -webkit-backdrop-filter: saturate(1.6) blur(14px);
-  backdrop-filter: saturate(1.6) blur(14px);
-  border-bottom: 1px solid transparent;
-  transition: border-color var(--dur-2) var(--ease);
+  padding: calc(env(safe-area-inset-top) + 12px) max(20px, env(safe-area-inset-right)) 10px max(20px, env(safe-area-inset-left));
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  -webkit-backdrop-filter: saturate(1.8) blur(16px);
+  backdrop-filter: saturate(1.8) blur(16px);
+  box-shadow: 0 1px 0 transparent;
+  transition: box-shadow var(--dur-2) var(--ease);
 }
 
 .wall.is-scrolled .wall-top {
-  border-bottom-color: var(--border);
+  box-shadow: 0 1px 0 var(--border);
 }
 
 .wall-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  max-width: 1240px;
+  gap: 16px;
+  max-width: 1200px;
   margin: 0 auto;
 }
 
-.wall-brand {
-  width: auto;
-  gap: 8px;
-  padding: 0 6px;
+.wall-bar__end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* The page title is also the filter menu. */
+.wall-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  margin-left: -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
   color: var(--text);
-  text-decoration: none;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--dur-1) var(--ease);
 }
 
-.wall-brand svg {
-  width: 26px;
-  height: 26px;
+.wall-title:hover {
+  background: var(--bg-hover);
 }
 
-.wall-brand__name {
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+.wall-title__chev {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  color: var(--text-3);
+  transition: transform var(--dur-2) var(--ease);
+}
+
+.wall-title[aria-expanded='true'] .wall-title__chev {
+  transform: rotate(180deg);
 }
 
 .search {
@@ -327,26 +354,24 @@ button.account-btn:focus-visible {
   display: flex;
   align-items: center;
   flex: 1;
-  max-width: 620px;
-  height: 44px;
+  max-width: 560px;
+  height: 40px;
   margin: 0 auto;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-m);
   background: var(--bg-sunken);
-  transition: background-color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
+  transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
 }
 
 .search:focus-within {
-  border-color: var(--border-strong);
   background: var(--bg-elev);
-  box-shadow: var(--shadow-1);
+  box-shadow: 0 0 0 1px var(--border), var(--shadow-1);
 }
 
 .search__icon {
   position: absolute;
-  left: 15px;
-  width: 17px;
-  height: 17px;
+  left: 13px;
+  width: 16px;
+  height: 16px;
   color: var(--text-3);
   pointer-events: none;
 }
@@ -355,7 +380,7 @@ button.account-btn:focus-visible {
   flex: 1;
   min-width: 0;
   height: 100%;
-  padding: 0 40px 0 42px;
+  padding: 0 40px 0 38px;
   border: 0;
   background: transparent;
   color: var(--text);
@@ -378,64 +403,17 @@ button.account-btn:focus-visible {
 
 .search__clear {
   position: absolute;
-  right: 6px;
+  right: 4px;
   border-radius: 50%;
-}
-
-.chips {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 1240px;
-  margin: 10px auto 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.chips::-webkit-scrollbar {
-  display: none;
-}
-
-.chip {
-  height: 32px;
-  padding: 0 14px;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 13.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
-}
-
-.chip:hover {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-
-.chip[aria-pressed='true'] {
-  border-color: transparent;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.chip:focus-visible {
-  border-radius: 999px;
 }
 
 .wall-offline {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-left: auto;
-  padding: 0 10px;
   height: 28px;
+  padding: 0 10px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--warn) 14%, transparent);
   color: var(--text-2);
   font-size: 12.5px;
   font-weight: 500;
@@ -448,33 +426,23 @@ button.account-btn:focus-visible {
   color: var(--warn);
 }
 
-@media (min-width: 641px) {
-  .chips {
-    justify-content: center;
-  }
-
-  .wall-offline {
-    margin-left: 8px;
-  }
-}
-
 .wall-main {
   max-width: 1240px;
   margin: 0 auto;
-  padding: 18px max(16px, env(safe-area-inset-right)) calc(120px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  padding: 20px max(20px, env(safe-area-inset-right)) calc(120px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
 }
 
 /* Composer: looks like a note waiting to be written. Desktop only; phones get the + button. */
 .composer {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  max-width: 620px;
+  max-width: 560px;
   height: 52px;
-  margin: 6px auto 30px;
-  padding: 0 14px 0 18px;
-  border: 1px solid var(--border);
+  margin: 4px auto 36px;
+  padding: 0 14px;
+  border: 0;
   border-radius: var(--radius-l);
   background: var(--bg-elev);
   box-shadow: var(--shadow-1);
@@ -482,11 +450,10 @@ button.account-btn:focus-visible {
   font-size: 16px;
   text-align: left;
   cursor: text;
-  transition: box-shadow var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease), transform var(--dur-1) var(--ease);
+  transition: box-shadow var(--dur-2) var(--ease), transform var(--dur-1) var(--ease);
 }
 
 .composer:hover {
-  border-color: var(--border-strong);
   box-shadow: var(--shadow-2);
 }
 
@@ -502,30 +469,38 @@ button.account-btn:focus-visible {
   flex: 1;
 }
 
+.composer__kbd {
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease);
+}
+
+.composer:hover .composer__kbd {
+  opacity: 1;
+}
+
 .composer__icon {
-  width: 22px;
-  height: 22px;
-  padding: 3px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--text-on-accent);
-  box-sizing: content-box;
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+
+.composer__icon svg {
+  stroke-width: 2.2;
 }
 
 .wall-section + .wall-section {
-  margin-top: 26px;
+  margin-top: 32px;
 }
 
 .wall-heading {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 0 0 10px 4px;
+  margin: 0 0 12px 2px;
   color: var(--text-3);
-  font-size: 11.5px;
-  font-weight: 650;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
 }
 
 .wall-heading .icon {
@@ -534,23 +509,20 @@ button.account-btn:focus-visible {
 }
 
 .is-searching .wall-heading {
-  text-transform: none;
-  letter-spacing: 0;
-  font-size: 13px;
   font-weight: 500;
 }
 
 .grid {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 14px;
 }
 
 .grid__col {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
 }
 
@@ -559,8 +531,9 @@ button.account-btn:focus-visible {
 .card {
   --hue: transparent;
   position: relative;
-  padding: 14px 16px 8px;
-  border: 1px solid var(--border);
+  overflow: hidden;
+  padding: 16px 16px 6px;
+  border: 0;
   border-radius: var(--radius-l);
   background: var(--card-bg);
   box-shadow: var(--shadow-1);
@@ -575,7 +548,7 @@ button.account-btn:focus-visible {
 
 .card:not([data-color='default']) {
   --card-bg: color-mix(in srgb, var(--hue) var(--tint), var(--bg-elev));
-  border-color: color-mix(in srgb, var(--hue) var(--tint-border), var(--bg-elev));
+  box-shadow: none;
 }
 
 .card[data-color='red'] { --hue: var(--note-red); }
@@ -598,8 +571,50 @@ button.account-btn:focus-visible {
 @media (hover: hover) {
   .card:hover {
     box-shadow: var(--shadow-2);
-    transform: translateY(-1px);
+    transform: translateY(-2px);
   }
+}
+
+/* Cover image: the first picture in the note, edge to edge at the top of the card. */
+.card__cover {
+  aspect-ratio: 4 / 3;
+  margin: -16px -16px 14px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text) 5%, var(--card-bg));
+}
+
+.card__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--dur-3) var(--ease);
+}
+
+.card__cover.is-loaded .card__img {
+  opacity: 1;
+}
+
+.card.has-cover:not(:has(.card__title, .card__preview)) {
+  padding-bottom: 0;
+}
+
+.card.has-cover:not(:has(.card__title, .card__preview)) .card__cover {
+  margin-bottom: 0;
+}
+
+.card.has-cover:not(:has(.card__title, .card__preview)) .card__foot {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 18px 12px 2px 14px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.4));
+}
+
+.card.has-cover:not(:has(.card__title, .card__preview)) .card__time,
+.card.has-cover:not(:has(.card__title, .card__preview)) .card__more,
+.card.has-cover:not(:has(.card__title, .card__preview)) .card__action {
+  color: #fff;
 }
 
 .card.is-pressing {
@@ -624,10 +639,10 @@ button.account-btn:focus-visible {
 
 .card__title {
   margin: 0 26px 6px 0;
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 650;
-  line-height: 1.35;
-  letter-spacing: -0.005em;
+  line-height: 1.32;
+  letter-spacing: -0.012em;
   overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -639,7 +654,7 @@ button.account-btn:focus-visible {
   margin: 0;
   color: var(--text-2);
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.52;
   white-space: pre-line;
   overflow-wrap: anywhere;
   display: -webkit-box;
@@ -674,6 +689,7 @@ button.account-btn:focus-visible {
   margin-right: auto;
   color: var(--text-3);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -746,10 +762,16 @@ button.account-btn:focus-visible {
 
 .card__pin {
   position: absolute;
-  top: 8px;
+  top: 9px;
   right: 8px;
   z-index: 2;
   opacity: 0;
+}
+
+.card.has-cover .card__pin {
+  background: color-mix(in srgb, var(--bg-elev) 85%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 
 .card__pin .icon {
@@ -780,6 +802,7 @@ button.account-btn:focus-visible {
   .card__more {
     display: inline-flex;
     color: var(--text-3);
+    opacity: 0.7;
   }
 
   .card__pin:not(.is-pinned) {
@@ -804,10 +827,10 @@ button.account-btn:focus-visible {
   height: var(--fab-size);
   padding: 0;
   border: 0;
-  border-radius: 18px;
+  border-radius: 50%;
   background: var(--accent);
   color: var(--text-on-accent);
-  box-shadow: 0 10px 28px -6px color-mix(in srgb, var(--accent) 60%, transparent), var(--shadow-2);
+  box-shadow: 0 10px 24px -8px color-mix(in srgb, var(--accent) 70%, transparent), 0 2px 6px rgba(0, 0, 0, 0.08);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: transform var(--dur-1) var(--ease), background-color var(--dur-1) var(--ease);
@@ -829,7 +852,7 @@ button.account-btn:focus-visible {
 }
 
 .fab:focus-visible {
-  border-radius: 18px;
+  border-radius: 50%;
 }
 
 @keyframes fab-in {
@@ -848,20 +871,43 @@ button.account-btn:focus-visible {
     display: none;
   }
 
-  .wall-brand__name {
-    display: none;
+  /* Phones: a large title that scrolls away, search under it. Content first. */
+  .wall-top {
+    position: static;
+    padding: calc(env(safe-area-inset-top) + 10px) max(16px, env(safe-area-inset-right)) 4px max(16px, env(safe-area-inset-left));
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
-  .wall-brand {
-    padding: 0;
+  .wall.is-scrolled .wall-top {
+    box-shadow: none;
   }
 
   .wall-bar {
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 10px 8px;
+  }
+
+  .wall-title {
+    height: 46px;
+    font-size: 30px;
+    letter-spacing: -0.025em;
+  }
+
+  .wall-bar__end {
+    margin-left: auto;
+  }
+
+  .search {
+    order: 3;
+    flex-basis: 100%;
+    max-width: none;
+    height: 40px;
   }
 
   .wall-main {
-    padding-top: 12px;
+    padding: 14px max(16px, env(safe-area-inset-right)) calc(120px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   }
 
   .grid,
@@ -870,7 +916,11 @@ button.account-btn:focus-visible {
   }
 
   .card {
-    padding: 12px 13px 4px;
+    padding: 13px 14px 2px;
+  }
+
+  .card__cover {
+    margin: -13px -14px 12px;
   }
 
   .card__title {
@@ -929,7 +979,7 @@ button.account-btn:focus-visible {
   min-width: 220px;
   max-width: calc(100vw - 16px);
   padding: 6px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-l);
   background: var(--bg-elev);
   box-shadow: var(--shadow-3);
@@ -962,8 +1012,7 @@ button.account-btn:focus-visible {
   width: 100%;
   max-width: none;
   padding: 10px 10px calc(12px + env(safe-area-inset-bottom));
-  border-radius: 20px 20px 0 0;
-  border-width: 1px 0 0;
+  border-radius: 22px 22px 0 0;
   animation: sheet-up var(--dur-3) var(--ease) both;
 }
 
@@ -1065,6 +1114,11 @@ button.account-btn:focus-visible {
 .menu__item:focus-visible {
   background: var(--bg-hover);
   box-shadow: none;
+}
+
+.menu__check {
+  margin-left: auto;
+  color: var(--accent) !important;
 }
 
 .menu__item.is-danger,
@@ -1169,7 +1223,7 @@ button.account-btn:focus-visible {
 .modal {
   width: 100%;
   max-width: 440px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 18px;
   background: var(--bg-elev);
   box-shadow: var(--shadow-3);
@@ -1246,54 +1300,58 @@ button.account-btn:focus-visible {
   }
 }
 
-/* ---------- Sign in / setup ---------- */
+/* ---------- Sign in / join / setup ---------- */
 
 .auth {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 20px;
+  gap: 22px;
   min-height: 100vh;
   min-height: 100dvh;
   padding: calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 24px);
-  background:
-    radial-gradient(1200px 500px at 50% -10%, var(--accent-soft), transparent 70%),
-    var(--bg);
+  background: var(--bg);
 }
 
 .auth__card {
   width: 100%;
-  max-width: 400px;
-  padding: 32px 28px 28px;
-  border: 1px solid var(--border);
-  border-radius: 22px;
+  max-width: 380px;
+  padding: 36px 32px 32px;
+  border-radius: 24px;
   background: var(--bg-elev);
   box-shadow: var(--shadow-2);
-  animation: pop-in var(--dur-3) var(--ease) both;
+  animation: rise-in var(--dur-3) var(--ease) both;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 .auth__logo {
-  width: 44px;
-  height: 44px;
-  margin-bottom: 18px;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 22px;
 }
 
 .auth__logo svg {
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 6px 14px color-mix(in srgb, var(--accent) 40%, transparent));
 }
 
 .auth__title {
   margin: 0 0 6px;
-  font-size: 24px;
+  font-size: 28px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
 }
 
 .auth__sub {
-  margin: 0 0 24px;
+  margin: 0 0 28px;
   color: var(--text-2);
   font-size: 15px;
   line-height: 1.5;
@@ -1306,7 +1364,7 @@ button.account-btn:focus-visible {
 }
 
 .auth__form .btn--primary {
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 .auth__notice {
@@ -1324,35 +1382,47 @@ button.account-btn:focus-visible {
   text-align: center;
 }
 
+.auth__links {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
 .auth__link {
   color: var(--text-2);
   font-weight: 500;
-  text-decoration: underline;
-  text-decoration-color: var(--border-strong);
-  text-underline-offset: 3px;
+  text-decoration: none;
+  transition: color var(--dur-1) var(--ease);
 }
 
 .auth__link:hover {
   color: var(--accent);
-  text-decoration-color: currentColor;
+}
+
+.auth__links span:first-child .auth__link {
+  color: var(--accent);
 }
 
 @media (max-width: 480px) {
   .auth {
     justify-content: flex-start;
-    padding-top: calc(env(safe-area-inset-top) + 9vh);
-    background: var(--bg);
+    padding-top: calc(env(safe-area-inset-top) + 8vh);
   }
 
   .auth__card {
     padding: 8px 4px;
-    border: 0;
     background: transparent;
     box-shadow: none;
   }
 
+  .auth__title {
+    font-size: 30px;
+  }
+
   .auth__muted {
     display: block;
+    margin-top: 2px;
   }
 }
 
@@ -1372,10 +1442,9 @@ button.account-btn:focus-visible {
   gap: 8px;
   height: calc(var(--topbar-h) + env(safe-area-inset-top));
   padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
-  background: color-mix(in srgb, var(--bg) 86%, transparent);
-  -webkit-backdrop-filter: saturate(1.6) blur(14px);
-  backdrop-filter: saturate(1.6) blur(14px);
-  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  -webkit-backdrop-filter: saturate(1.8) blur(16px);
+  backdrop-filter: saturate(1.8) blur(16px);
 }
 
 .page-top__title {
@@ -1391,16 +1460,15 @@ button.account-btn:focus-visible {
 .page-main {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  max-width: 760px;
+  gap: 18px;
+  max-width: 720px;
   margin: 0 auto;
   padding: 28px max(16px, env(safe-area-inset-right)) calc(60px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
 
 .panel {
-  padding: 22px;
-  border: 1px solid var(--border);
-  border-radius: 18px;
+  padding: 24px;
+  border-radius: 20px;
   background: var(--bg-elev);
   box-shadow: var(--shadow-1);
 }
@@ -1410,8 +1478,9 @@ button.account-btn:focus-visible {
   align-items: center;
   gap: 8px;
   margin: 0 0 4px;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 650;
+  letter-spacing: -0.01em;
 }
 
 .panel__count {
@@ -1468,6 +1537,115 @@ button.account-btn:focus-visible {
 
   .panel {
     padding: 18px 16px;
+  }
+}
+
+/* Invite keys */
+.inline-form {
+  display: flex;
+  gap: 8px;
+}
+
+.inline-form .btn {
+  height: 46px;
+  padding: 0 16px;
+  flex: none;
+}
+
+.new-key {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: var(--radius-l);
+  background: var(--accent-soft);
+  animation: fade-in var(--dur-2) var(--ease) both;
+}
+
+.new-key__head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+}
+
+.new-key__head span {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.new-key__value {
+  padding: 12px 14px;
+  border-radius: var(--radius-m);
+  background: var(--bg-elev);
+  font: 500 14.5px/1.4 var(--font-mono);
+  letter-spacing: 0.01em;
+  word-break: break-all;
+  user-select: all;
+}
+
+.new-key__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.new-key__actions .btn {
+  height: 40px;
+  padding: 0 14px;
+}
+
+.new-key__actions .btn--outline {
+  border-color: transparent;
+  background: var(--bg-elev);
+}
+
+.invites {
+  margin: 12px -8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.invite-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px;
+}
+
+.invite-row + .invite-row {
+  border-top: 1px solid var(--border);
+}
+
+.invite-row__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--bg-sunken);
+  color: var(--text-2);
+  flex: none;
+}
+
+.btn--quiet-danger {
+  color: var(--danger);
+}
+
+.btn--quiet-danger:hover {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+@media (max-width: 520px) {
+  .inline-form {
+    flex-direction: column;
+  }
+
+  .new-key__actions .btn {
+    flex: 1 1 auto;
   }
 }
 

@@ -89,10 +89,10 @@ a {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
+  height: 34px;
   padding: 0 12px;
   border: 1px solid transparent;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-m);
   background: transparent;
   color: var(--text-2);
   font-size: 13.5px;
@@ -116,8 +116,13 @@ a {
 }
 
 .btn--outline {
-  border-color: var(--border-strong);
+  /* Tonal, not outlined: fewer lines on screen. */
+  background: var(--bg-sunken);
   color: var(--text);
+}
+
+.btn--outline:hover {
+  background: color-mix(in srgb, var(--bg-sunken) 88%, var(--text) 8%);
 }
 
 .btn--primary {
@@ -131,8 +136,19 @@ a {
 }
 
 .btn--icon {
-  width: 32px;
+  width: 36px;
+  height: 36px;
   padding: 0;
+  border-radius: 50%;
+}
+
+.btn--icon .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.btn--icon:focus-visible {
+  border-radius: 50%;
 }
 
 .btn--small {
@@ -231,6 +247,29 @@ a {
   border-bottom-color: var(--border);
 }
 
+/* Private notes: the big first line is the title, so the bar only shows it once you scroll past. */
+.is-note .doc-title {
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity var(--dur-2) var(--ease), transform var(--dur-2) var(--ease);
+}
+
+.is-note.is-scrolled .doc-title {
+  opacity: 1;
+  transform: none;
+}
+
+/* Sync status: a quiet dot while all is well; words only when something needs attention. */
+.pill[data-status='live'] {
+  gap: 0;
+  padding: 0 8px;
+  background: transparent;
+}
+
+.pill[data-status='live'] .pill__text {
+  display: none;
+}
+
 .topbar__left {
   display: flex;
   align-items: center;
@@ -298,18 +337,20 @@ a {
   transition: opacity var(--dur-3) var(--ease);
 }
 
-.is-typing .topbar:not(:hover):not(:focus-within) {
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border-bottom-color: transparent;
-}
+@media (hover: hover) {
+  .is-typing .topbar:not(:hover):not(:focus-within) {
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-bottom-color: transparent;
+  }
 
-.is-typing .topbar:not(:hover):not(:focus-within) .topbar__left,
-.is-typing .topbar:not(:hover):not(:focus-within) .topbar__right > :not(.pill),
-.is-typing .topbar:not(:hover):not(:focus-within) .pill[data-status='live'],
-.is-typing .footer:not(:hover):not(:focus-within) {
-  opacity: 0;
+  .is-typing .topbar:not(:hover):not(:focus-within) .topbar__left,
+  .is-typing .topbar:not(:hover):not(:focus-within) .topbar__right > :not(.pill),
+  .is-typing .topbar:not(:hover):not(:focus-within) .pill[data-status='live'],
+  .is-typing .footer:not(:hover):not(:focus-within) {
+    opacity: 0;
+  }
 }
 
 /* ---------- Presence ---------- */
@@ -639,9 +680,25 @@ a {
   display: none;
 }
 
+/* Touch screens: while typing, the bar fades back (still there, still tappable). */
+@media (hover: none) {
+  .is-typing .topbar {
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-bottom-color: transparent;
+  }
+
+  .is-typing .topbar .topbar__right > :not(.pill),
+  .is-typing .topbar .pill[data-status='live'] {
+    opacity: 0.3;
+  }
+}
+
 @media (max-width: 640px) {
   /* On phones the stats sit quietly under the text instead of floating over it. */
   .surface {
+    padding-top: calc(var(--topbar-h) + env(safe-area-inset-top) + 16px);
     padding-bottom: 12vh;
   }
 

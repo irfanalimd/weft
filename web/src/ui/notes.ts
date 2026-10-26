@@ -16,6 +16,7 @@ interface PendingCreate {
 interface Override {
   title: string;
   preview: string;
+  image: string | null;
   at: number;
 }
 
@@ -32,6 +33,13 @@ function prettyLine(line: string): string {
     .replace(/^\s*[-*+]\s+/, '• ')
     .replace(/^\s*>\s?/, '')
     .replace(/^(```|~~~).*$/, '');
+}
+
+const FIRST_IMAGE = /!\[[^\]]*\]\((\/api\/files\/[0-9a-f]{64})\)/;
+
+/** The note's cover: the first of our uploaded images in the text (mirrors the server's `image`). */
+export function imageFromText(text: string): string | null {
+  return FIRST_IMAGE.exec(text)?.[1] ?? null;
 }
 
 /** Card preview from note text: everything after the title line, lightly de-Markdowned. */
@@ -166,7 +174,7 @@ export class NotesStore {
       this.overrides.delete(n.id);
       return n;
     }
-    return { ...n, title: o.title, preview: o.preview, updated_at: Math.max(n.updated_at, o.at) };
+    return { ...n, title: o.title, preview: o.preview, image: o.image, updated_at: Math.max(n.updated_at, o.at) };
   }
 
   /** Merge a server list for `filter` into the cache. Server data wins, except over our fresh local edits. */
@@ -189,8 +197,8 @@ export class NotesStore {
   private keepFresh(local: Note | undefined, server: Note): Note {
     if (!local) return server;
     const ahead = local.updated_at - server.updated_at;
-    if (ahead > 0 && ahead < FRESH_MS && (local.title !== server.title || local.preview !== server.preview)) {
-      return { ...server, title: local.title, preview: local.preview, updated_at: local.updated_at };
+    if (ahead > 0 && ahead < FRESH_MS && (local.title !== server.title || local.preview !== server.preview || local.image !== server.image)) {
+      return { ...server, title: local.title, preview: local.preview, image: local.image, updated_at: local.updated_at };
     }
     return server;
   }
@@ -240,6 +248,7 @@ export class NotesStore {
       archived: false,
       created_at: t,
       updated_at: t,
+      image: extra.text ? imageFromText(extra.text) : null,
     };
     this.notes.set(id, note);
     this.pending.push({ id, ...extra });
@@ -258,7 +267,7 @@ export class NotesStore {
           const n = await api.createNote(p);
           const local = this.notes.get(p.id);
           // Keep whatever we've typed since; take the server's timestamps and flags.
-          this.notes.set(p.id, local ? { ...n, title: local.title || n.title, preview: local.preview || n.preview } : n);
+          this.notes.set(p.id, local ? { ...n, title: local.title || n.title, preview: local.preview || n.preview, image: local.image ?? n.image } : n);
         } catch (e) {
           if (e instanceof ApiError && (e.offline || e.status >= 500 || e.status === 429 || e.status === 401)) break;
           // 409: the id exists, i.e. an earlier attempt got through. Anything else: the server refused it for good.
@@ -298,9 +307,10 @@ export class NotesStore {
     if (!n) return;
     const title = deriveTitle(text, 120) ?? '';
     const preview = previewFromText(text, title || null);
+    const image = imageFromText(text);
     const at = Date.now();
-    this.overrides.set(id, { title, preview, at });
-    this.notes.set(id, { ...n, title, preview, updated_at: Math.max(n.updated_at, at) });
+    this.overrides.set(id, { title, preview, image, at });
+    this.notes.set(id, { ...n, title, preview, image, updated_at: Math.max(n.updated_at, at) });
     this.changed();
   }
 
@@ -313,7 +323,7 @@ export class NotesStore {
     try {
       const n = await api.patchNote(id, patch);
       const cur = this.notes.get(id);
-      if (cur) this.notes.set(id, { ...n, title: cur.title, preview: cur.preview, updated_at: Math.max(n.updated_at, cur.updated_at) });
+      if (cur) this.notes.set(id, { ...n, title: cur.title, preview: cur.preview, image: cur.image, updated_at: Math.max(n.updated_at, cur.updated_at) });
       this.changed();
     } catch (e) {
       this.notes.set(id, before);

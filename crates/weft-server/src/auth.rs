@@ -142,7 +142,22 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
         == 0
 }
 
-fn hex(bytes: &[u8]) -> String {
+/// A new invite key: `weft_` + 24 base58 chars (~140 bits).
+pub fn new_invite_key() -> String {
+    const ALPHABET: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let mut key = String::from("weft_");
+    while key.len() < 5 + 24 {
+        // Rejection sampling keeps the distribution uniform (232 = 4 * 58).
+        for b in rand::random::<[u8; 32]>() {
+            if b < 232 && key.len() < 5 + 24 {
+                key.push(ALPHABET[(b % 58) as usize] as char);
+            }
+        }
+    }
+    key
+}
+
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -237,9 +252,21 @@ fn is_json(headers: &HeaderMap) -> bool {
         .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
 }
 
+/// The image types `POST /api/files` accepts.
+pub const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+fn is_image(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|m| IMAGE_TYPES.iter().any(|t| m.trim().eq_ignore_ascii_case(t)))
+}
+
 /// Runs on `/api/*` and `/ws/n/*`: CSRF checks for state-changing requests (same `Origin`
-/// check as the WebSocket, plus `Content-Type: application/json`, except for logout), then
-/// the session lookup (stored as an `Option<Session>` request extension).
+/// check as the WebSocket, plus `Content-Type: application/json`, except for logout; the
+/// image upload instead needs an image type and always an `Origin`), then the session lookup
+/// (stored as an `Option<Session>` request extension).
 pub async fn api_middleware(
     State(state): State<Arc<AppState>>,
     mut req: Request,
@@ -248,13 +275,24 @@ pub async fn api_middleware(
     let headers = req.headers();
     if !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
         // Browsers always send `Origin` on these methods, so a cookie-bearing request without
-        // one is not from our page; cookieless clients (curl login) may omit it.
-        let cookie_without_origin =
-            !headers.contains_key(header::ORIGIN) && session_token(headers).is_some();
-        if cookie_without_origin || !origin_allowed(headers, &state.limits.allowed_origins) {
+        // one is not from our page; cookieless clients (curl login) may omit it. The image
+        // upload is not JSON, so it always needs a matching `Origin`.
+        let has_cookie = session_token(headers).is_some();
+        let path = req.uri().path();
+        let upload = *req.method() == Method::POST && path == "/api/files";
+        let missing_origin = !headers.contains_key(header::ORIGIN) && (upload || has_cookie);
+        if missing_origin || !origin_allowed(headers, &state.limits.allowed_origins) {
             return ApiError::forbidden("origin not allowed").into_response();
         }
-        if req.uri().path() != "/api/auth/logout" && !is_json(headers) {
+        if upload {
+            if !is_image(headers) {
+                return ApiError::new(
+                    axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    "Content-Type must be image/png, image/jpeg, image/webp or image/gif",
+                )
+                .into_response();
+            }
+        } else if path != "/api/auth/logout" && !is_json(headers) {
             return ApiError::new(
                 axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 "Content-Type must be application/json",

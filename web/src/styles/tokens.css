@@ -3,40 +3,40 @@
 :root {
   color-scheme: light;
 
-  /* Surfaces */
-  --bg: #fbfbfa;
+  /* Surfaces: warm paper, white cards */
+  --bg: #f7f7f5;
   --bg-elev: #ffffff;
-  --bg-sunken: #f2f2ef;
-  --bg-hover: rgba(20, 20, 30, 0.05);
+  --bg-sunken: #eeeeeb;
+  --bg-hover: rgba(20, 20, 30, 0.045);
   --bg-active: rgba(20, 20, 30, 0.08);
-  --scrim: rgba(18, 18, 24, 0.28);
+  --scrim: rgba(18, 18, 24, 0.24);
 
   /* Text */
-  --text: #1c1c1f;
-  --text-2: #5b5b63;
-  --text-3: #8f8f97;
+  --text: #1d1d1f;
+  --text-2: #5e5e66;
+  --text-3: #93939b;
   --text-on-accent: #ffffff;
 
-  /* Lines */
-  --border: rgba(20, 20, 30, 0.08);
-  --border-strong: rgba(20, 20, 30, 0.15);
+  /* Lines (used sparingly) */
+  --border: rgba(20, 20, 30, 0.07);
+  --border-strong: rgba(20, 20, 30, 0.13);
 
   /* The one accent */
   --accent: #5b5bd6;
   --accent-strong: #4a4ac4;
-  --accent-soft: rgba(91, 91, 214, 0.12);
+  --accent-soft: rgba(91, 91, 214, 0.1);
   --selection: rgba(91, 91, 214, 0.18);
-  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px rgba(91, 91, 214, 0.55);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px rgba(91, 91, 214, 0.5);
 
   /* Status (muted, used only for small dots) */
   --ok: #2e9e6b;
   --warn: #c58a16;
   --danger: #d1453b;
 
-  /* Elevation */
-  --shadow-1: 0 1px 2px rgba(16, 16, 24, 0.06), 0 1px 1px rgba(16, 16, 24, 0.04);
-  --shadow-2: 0 10px 30px -8px rgba(16, 16, 24, 0.18), 0 2px 6px rgba(16, 16, 24, 0.06);
-  --shadow-3: 0 24px 60px -12px rgba(16, 16, 24, 0.28), 0 4px 12px rgba(16, 16, 24, 0.08);
+  /* Elevation: soft and low */
+  --shadow-1: 0 1px 2px rgba(16, 16, 24, 0.04), 0 3px 10px -4px rgba(16, 16, 24, 0.07);
+  --shadow-2: 0 12px 32px -10px rgba(16, 16, 24, 0.16), 0 2px 6px rgba(16, 16, 24, 0.04);
+  --shadow-3: 0 24px 64px -16px rgba(16, 16, 24, 0.26), 0 4px 12px rgba(16, 16, 24, 0.06);
 
   /* Type */
   --font-ui: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
@@ -49,9 +49,9 @@
   --measure: 72ch;
 
   /* Shape */
-  --radius-s: 6px;
-  --radius-m: 10px;
-  --radius-l: 14px;
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 16px;
 
   /* Layout */
   --topbar-h: 56px;
@@ -67,17 +67,17 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     color-scheme: dark;
-    --bg: #151517;
-    --bg-elev: #1e1e22;
-    --bg-sunken: #1b1b1f;
+    --bg: #121214;
+    --bg-elev: #1c1c1f;
+    --bg-sunken: #1f1f23;
     --bg-hover: rgba(255, 255, 255, 0.06);
     --bg-active: rgba(255, 255, 255, 0.1);
     --scrim: rgba(0, 0, 0, 0.5);
-    --text: #e6e6e9;
-    --text-2: #a3a3ab;
+    --text: #ececef;
+    --text-2: #a5a5ad;
     --text-3: #6f6f78;
-    --border: rgba(255, 255, 255, 0.08);
-    --border-strong: rgba(255, 255, 255, 0.15);
+    --border: rgba(255, 255, 255, 0.07);
+    --border-strong: rgba(255, 255, 255, 0.13);
     --accent: #8d8ef8;
     --accent-strong: #a3a4ff;
     --accent-soft: rgba(141, 142, 248, 0.16);
@@ -87,7 +87,7 @@
     --ok: #4cc38a;
     --warn: #e0a83a;
     --danger: #ef6a5e;
-    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
     --shadow-2: 0 12px 32px -8px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.3);
     --shadow-3: 0 24px 70px -12px rgba(0, 0, 0, 0.7), 0 4px 12px rgba(0, 0, 0, 0.35);
   }
@@ -95,17 +95,17 @@
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #151517;
-  --bg-elev: #1e1e22;
-  --bg-sunken: #1b1b1f;
+  --bg: #121214;
+  --bg-elev: #1c1c1f;
+  --bg-sunken: #1f1f23;
   --bg-hover: rgba(255, 255, 255, 0.06);
   --bg-active: rgba(255, 255, 255, 0.1);
   --scrim: rgba(0, 0, 0, 0.5);
-  --text: #e6e6e9;
-  --text-2: #a3a3ab;
+  --text: #ececef;
+  --text-2: #a5a5ad;
   --text-3: #6f6f78;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.15);
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.13);
   --accent: #8d8ef8;
   --accent-strong: #a3a4ff;
   --accent-soft: rgba(141, 142, 248, 0.16);
@@ -115,7 +115,7 @@
   --ok: #4cc38a;
   --warn: #e0a83a;
   --danger: #ef6a5e;
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-2: 0 12px 32px -8px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.3);
   --shadow-3: 0 24px 70px -12px rgba(0, 0, 0, 0.7), 0 4px 12px rgba(0, 0, 0, 0.35);
 }

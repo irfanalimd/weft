@@ -6,6 +6,7 @@ import { Compartment, EditorState, Prec, type Extension } from '@codemirror/stat
 import { EditorView, drawSelection, dropCursor, keymap, placeholder, type ViewUpdate } from '@codemirror/view';
 import { minimalChange } from './diff';
 import { flashLine, focusMode } from './focus';
+import { imageUploads, inlineImages, insertImages, type Uploader } from './images';
 import { markdownStyling, taskKeymap } from './markdown';
 import { weftTheme } from './theme';
 import { undoExtensions } from './undo';
@@ -17,11 +18,15 @@ export interface EditorOptions {
   sessionExtensions: Extension[];
   placeholder: string;
   onUpdate?: (u: ViewUpdate) => void;
+  /** Enables paste / drop / pick images (private notes only: files need a session). */
+  upload?: Uploader;
 }
 
 export interface EditorHandle {
   view: EditorView;
   setFocusMode(on: boolean): void;
+  /** Upload and insert images at the cursor (no-op without `upload`). */
+  insertImages(files: File[]): void;
   destroy(): void;
 }
 
@@ -32,6 +37,7 @@ function baseExtensions(): Extension[] {
     EditorState.tabSize.of(4),
     indentUnit.of('  '),
     markdownStyling(),
+    inlineImages,
     EditorView.contentAttributes.of({
       spellcheck: 'true',
       autocorrect: 'on',
@@ -57,6 +63,7 @@ export function createEditor(opts: EditorOptions): EditorHandle {
         flashLine,
         focus.of([]),
         taskKeymap,
+        opts.upload ? imageUploads(opts.upload) : [],
         keymap.of([...defaultKeymap, indentWithTab]),
         // Session extensions go last at high precedence: the collab binding must see every transaction,
         // and a CRDT-aware undo keymap from src/sync should win over CodeMirror's history.
@@ -69,6 +76,9 @@ export function createEditor(opts: EditorOptions): EditorHandle {
     view,
     setFocusMode(on) {
       view.dispatch({ effects: focus.reconfigure(on ? focusMode() : []) });
+    },
+    insertImages(files) {
+      if (opts.upload) void insertImages(view, files, opts.upload);
     },
     destroy() {
       view.destroy();
