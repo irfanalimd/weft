@@ -11,7 +11,7 @@ import {
   syntaxHighlighting,
   syntaxTree,
 } from '@codemirror/language';
-import { Prec, RangeSetBuilder, type EditorState, type Extension } from '@codemirror/state';
+import { Prec, type EditorState, type Extension } from '@codemirror/state';
 import { parseCode, type MarkdownParser } from '@lezer/markdown';
 import {
   Decoration,
@@ -106,6 +106,7 @@ const imageHidden = Decoration.replace({});
 const imageLine = lineDeco('cm-md-image-line');
 const taskDone = markDeco('cm-md-task-done');
 const taskBox = [false, true].map((checked) => Decoration.replace({ widget: new TaskWidget(checked) }));
+const hideMark = Decoration.replace({});
 
 interface Pending {
   from: number;
@@ -124,6 +125,15 @@ function build(view: EditorView): DecorationSet {
       const l = state.doc.line(i);
       pending.push({ from: l.from, to: l.from, deco: pick(i - first, last - first + 1), line: true });
     }
+  };
+
+  // Markup (#, **, _, ~~, `) is hidden except on the lines being edited, so a note reads as formatted text.
+  const editing = view.hasFocus
+    ? state.selection.ranges.map((r) => ({ from: state.doc.lineAt(r.from).from, to: state.doc.lineAt(r.to).to }))
+    : [];
+  const isEditing = (pos: number) => editing.some((r) => pos >= r.from && pos <= r.to);
+  const hide = (from: number, to: number) => {
+    if (from < to && !isEditing(from)) pending.push({ from, to, deco: hideMark, line: false });
   };
 
   for (const { from, to } of view.visibleRanges) {
@@ -148,8 +158,28 @@ function build(view: EditorView): DecorationSet {
           case 'HorizontalRule':
             lines(node.from, node.to, () => hrLine);
             break;
+          case 'HeaderMark': {
+            // "### Title": hide the marks and the space after them. A heading with no text yet keeps its marks.
+            const heading = node.node.parent;
+            if (!heading?.name.startsWith('ATX')) break;
+            const text = state.sliceDoc(heading.from, heading.to);
+            if (!/[^#\s]/.test(text)) break;
+            if (node.from === heading.from) {
+              const after = /^\s*/.exec(state.sliceDoc(node.to, heading.to))![0].length;
+              hide(node.from, node.to + after);
+            } else {
+              const before = /\s*$/.exec(state.sliceDoc(heading.from, node.from))![0].length;
+              hide(node.from - before, node.to);
+            }
+            break;
+          }
+          case 'EmphasisMark':
+          case 'StrikethroughMark':
+            hide(node.from, node.to);
+            break;
           case 'InlineCode':
             pending.push({ from: node.from, to: node.to, deco: inlineCode, line: false });
+            for (const mark of node.node.getChildren('CodeMark')) hide(mark.from, mark.to);
             return false;
           case 'Image': {
             // Our uploads show as a picture below the line; keep their long source quiet.
@@ -186,17 +216,17 @@ function build(view: EditorView): DecorationSet {
     });
   }
 
-  // RangeSetBuilder needs ranges sorted by from, then by startSide (line decorations first).
-  pending.sort((a, b) => a.from - b.from || (a.line === b.line ? 0 : a.line ? -1 : 1) || a.to - b.to);
-  const builder = new RangeSetBuilder<Decoration>();
+  pending.sort((a, b) => a.from - b.from || a.to - b.to);
+  const ranges = [];
   let prev: Pending | null = null;
   for (const p of pending) {
     // Overlapping visible ranges can report the same node twice; skip exact duplicates.
     if (prev && prev.from === p.from && prev.to === p.to && prev.deco === p.deco) continue;
-    builder.add(p.from, p.to, p.deco);
+    ranges.push(p.deco.range(p.from, p.to));
     prev = p;
   }
-  return builder.finish();
+  // Decoration.set orders by startSide too (line decorations, marks and replacements can share a position).
+  return Decoration.set(ranges, true);
 }
 
 const livePreview = ViewPlugin.fromClass(

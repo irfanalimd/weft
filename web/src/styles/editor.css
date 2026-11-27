@@ -56,7 +56,7 @@
   padding-top: 0 !important;
 }
 
-/* Markup characters (#, *, `, >, [ ]( )) stay visible but quiet. */
+/* Markup characters stay visible but quiet where they show: links, quotes, code fences, and the line being edited. */
 .cm-md-mark {
   color: var(--text-3);
   font-weight: 400;
